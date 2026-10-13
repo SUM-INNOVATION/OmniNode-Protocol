@@ -1,5 +1,5 @@
 {
-  "description": "Stage 11d.2 placeholder. RUMUS exporter is a planned post-11d.2 follow-up; entries here come from the Rust canonical evaluator, not RUMUS.",
+  "description": "RUMUS corpus: every entry re-computed through rumus::fixed::FixedLinear (i16 x i16 -> i64 accumulation, bias promoted to the scale^2 domain, rumus::fixed::requantize) and rumus::fixed::relu over the production 16 -> 32 -> 16 -> 8 stack, and checked against corpus.json.",
   "entries": [
     {
       "input": [
@@ -547,13 +547,17 @@
     }
   ],
   "framework": "Rumus",
-  "framework_version": "rumus 0.4.0 (crates.io; MIT OR Apache-2.0) — exporter NOT YET SHIPPED",
-  "generation_mode": "IntendedRepresentation",
+  "framework_version": "rumus 0.4.0 (crates.io; MIT OR Apache-2.0; default features = [], CPU-only)",
+  "generation_mode": "LiveExport",
   "generator_metadata": {
-    "exporter_status": "not-yet-shipped",
-    "follow_up": "tools/halo2_production_mlp_rumus_export/ (planned, post-Stage-11d.2)",
-    "note": "Entries are the Rust canonical evaluator's output verbatim; framework runtime was NOT invoked at Stage 11d.2 fixture-regen time. Replace this file when the RUMUS exporter lands.",
-    "runtime_mode": "placeholder-rust-canonical-evaluator-stand-in"
+    "exporter": "tools/halo2_production_mlp_rumus_export",
+    "regen_command": "cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-regen",
+    "rumus_crate_features": [],
+    "rumus_license": "MIT OR Apache-2.0",
+    "rumus_overflow": "saturate_i16",
+    "rumus_rounding": "nearest_ties_away_from_zero",
+    "rumus_version": "0.4.0",
+    "runtime_mode": "rumus-fixed-linear"
   },
   "spec_hash": "1c95eea59ab7fe811f1a3c668798221577225c917846888a803b939f9cbda741",
   "spec_name": "production-fixedpoint-mlp-v1",
