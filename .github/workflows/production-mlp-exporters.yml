@@ -1,0 +1,144 @@
+# Dedicated CI for the four workspace-EXCLUDED production-MLP exporters,
+# `tools/halo2_production_mlp_{rumus,pytorch,tensorflow,caffe}_export/` (#75).
+#
+# The main workspace CI (`ci.yml`) never builds or runs these: the root
+# `Cargo.toml` sets `exclude = ["tools"]`, and no framework runtime (RUMUS,
+# PyTorch, TensorFlow, NumPy) may enter the workspace build graph. The
+# pure-Rust `cross_framework_corpus` test that `ci.yml` runs proves the five
+# committed corpora agree with the canonical evaluator; it cannot prove a
+# framework runtime reproduces them. These jobs do: each one installs its
+# exporter's pinned requirements, runs the spec's five-stage
+# `canonical_evaluation` and every `corpus.json` entry through the real
+# framework, fails on any drift, and compares the result with the committed
+# per-framework corpus field-for-field (label, input, output, input_hash,
+# output_hash), as the reference exporters' `corpus-verify` modes do.
+#
+# RUMUS: the committed `rumus_corpus.json` is RUMUS output, so its job also
+# requires the file to be byte-identical to what `corpus-regen` writes.
+#
+# PyTorch / TensorFlow / Caffe: each job first runs `corpus-regen` into
+# $RUNNER_TEMP (which itself fails unless the runtime reproduces every
+# `corpus.json` entry) and uploads that file as an artifact, so a committed
+# canonical-evaluator placeholder can be replaced with bytes a real runtime
+# produced. Caffe's Python bindings are not installable from PyPI or the
+# Ubuntu archives, so its job exercises the exporter's auditable pure-NumPy
+# fallback (generation_mode = PureNumpyCompatibility), exactly as
+# `tools/caffe_export/` does.
+name: production-MLP exporters (excluded tools)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/halo2_production_mlp_*_export/**'
+      - 'crates/omni-proofs-halo2-production-mlp/assets/**'
+      - 'crates/omni-proofs-halo2-production-mlp/tests/fixtures/**'
+      - '.github/workflows/production-mlp-exporters.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tools/halo2_production_mlp_*_export/**'
+      - 'crates/omni-proofs-halo2-production-mlp/assets/**'
+      - 'crates/omni-proofs-halo2-production-mlp/tests/fixtures/**'
+      - '.github/workflows/production-mlp-exporters.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  rumus-export:
+    name: production-MLP RUMUS exporter — corpus-verify (byte-identical)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (honours rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup show
+
+      - name: Cache cargo registry / git / tool target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tools/halo2_production_mlp_rumus_export/target
+          key: ${{ runner.os }}-prodmlp-rumus-export-${{ hashFiles('tools/halo2_production_mlp_rumus_export/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prodmlp-rumus-export-
+
+      - name: Assert the exporter stays outside the workspace and rumus outside its lockfile
+        run: |
+          n=$(cargo metadata --format-version 1 --no-deps \
+              | python3 -c 'import sys,json; print(sum(1 for p in json.load(sys.stdin)["packages"] if p["name"].startswith("halo2_production_mlp_")))')
+          echo "halo2_production_mlp_* packages in root metadata: $n"
+          test "$n" -eq 0
+          if grep -q '^name = "rumus' Cargo.lock; then
+            echo "::error::rumus reached the root Cargo.lock; the exporter must stay workspace-excluded."
+            exit 1
+          fi
+          echo "OK: exporter and rumus are outside the workspace build graph"
+
+      - name: corpus-verify (locked; rumus =0.4.0)
+        run: cargo run --locked --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-verify
+
+      - name: Assert the checkout is CLEAN after building/running
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+  python-export:
+    name: production-MLP ${{ matrix.framework }} exporter — corpus-regen + corpus-verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # CPU wheel: the contract is integer-only; the default Linux wheel
+          # would pull several GB of CUDA libraries for nothing. The CPU
+          # build's `+cpu` local version sorts above the PyPI build, so pip
+          # selects it within the same `torch>=2.0,<3.0` pin.
+          - framework: pytorch
+            pip_extra_args: --extra-index-url https://download.pytorch.org/whl/cpu
+          - framework: tensorflow
+            pip_extra_args: ""
+          - framework: caffe
+            pip_extra_args: ""
+    env:
+      TOOL_DIR: tools/halo2_production_mlp_${{ matrix.framework }}_export
+      SCRIPT: tools/halo2_production_mlp_${{ matrix.framework }}_export/halo2_production_mlp_${{ matrix.framework }}_export.py
+      CORPUS_FILE: ${{ matrix.framework }}_corpus.json
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the exporter's pinned requirements
+        run: python3 -m pip install -r "$TOOL_DIR/requirements.txt" ${{ matrix.pip_extra_args }}
+
+      - name: Show the installed runtime
+        run: |
+          python3 --version
+          python3 -m pip freeze
+
+      - name: corpus-regen into $RUNNER_TEMP (fails unless the runtime reproduces corpus.json)
+        run: python3 "$SCRIPT" corpus-regen --corpus-out "$RUNNER_TEMP/$CORPUS_FILE"
+
+      - name: Upload the runtime-generated corpus
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-mlp-${{ matrix.framework }}-corpus
+          path: ${{ runner.temp }}/${{ env.CORPUS_FILE }}
+          if-no-files-found: error
+
+      - name: corpus-verify against the committed corpus
+        run: python3 "$SCRIPT" corpus-verify
+
+      - name: Assert the checkout is CLEAN after running
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
