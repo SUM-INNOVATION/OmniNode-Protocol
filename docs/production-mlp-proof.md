@@ -264,28 +264,45 @@ verifier's construction-time identity check
 loudly and requires a coordinated fixture regen via
 [`tools/halo2_production_mlp_regen/`](../tools/halo2_production_mlp_regen/).
 
-### Cross-framework corpora — Stage 11d.2 status
+### Cross-framework corpora — status
 
 The production case ships **five committed corpus JSONs** under
 [`crates/omni-proofs-halo2-production-mlp/tests/fixtures/`](../crates/omni-proofs-halo2-production-mlp/tests/fixtures/)
 (`rumus_corpus.json`, `pytorch_corpus.json`, `tensorflow_corpus.json`,
-`caffe_corpus.json`, `framework_agnostic_corpus.json`).
+`caffe_corpus.json`, `framework_agnostic_corpus.json`), each carrying
+the same 16 entries as the ground-truth `corpus.json`.
 
-**Important:** at Stage 11d.2, all five files are populated by the
-**Rust canonical evaluator** — no framework runtime is invoked at
-fixture-regen time. This is a deliberate deferral, documented
-directly in the regen tool's source at
-[`tools/halo2_production_mlp_regen/src/main.rs`](../tools/halo2_production_mlp_regen/src/main.rs)
-lines 400 / 414 / 428 / 443 with "Replace this file when the … exporter lands."
+At Stage 11d.2 all five were populated by the **Rust canonical
+evaluator**; no framework runtime was invoked. The per-framework
+production-MLP exporters (#75) now exist, mirroring the reference
+case's [`tools/{rumus,pytorch,tensorflow,caffe}_export/`](../tools/)
+but serving the production spec only:
 
-**Per-framework production-MLP exporters do NOT yet exist.** The
-reference case ships
-[`tools/{rumus,pytorch,tensorflow,caffe}_export/`](../tools/) as
-standalone packages that invoke the actual framework runtime; the
-production case does **not** yet ship
-`tools/halo2_production_mlp_{rumus,pytorch,tensorflow,caffe}_export/`
-equivalents. This is tracked as a follow-up; the corpora are
-placeholders until those exporters land.
+| Corpus file | Producer | Committed provenance |
+| --- | --- | --- |
+| `framework_agnostic_corpus.json` | [`tools/halo2_production_mlp_regen/`](../tools/halo2_production_mlp_regen/) `generate-corpus` (Rust canonical evaluator) | `ManualFixture` |
+| `rumus_corpus.json` | [`tools/halo2_production_mlp_rumus_export/`](../tools/halo2_production_mlp_rumus_export/) — `rumus 0.4.0` `fixed::FixedLinear` + `requantize` + `relu` | `LiveExport` (RUMUS output) |
+| `pytorch_corpus.json` | [`tools/halo2_production_mlp_pytorch_export/`](../tools/halo2_production_mlp_pytorch_export/) — explicit `torch.int64` | Stage 11d.2 canonical-evaluator placeholder (`IntendedRepresentation`) |
+| `tensorflow_corpus.json` | [`tools/halo2_production_mlp_tensorflow_export/`](../tools/halo2_production_mlp_tensorflow_export/) — explicit `tf.int64` | Stage 11d.2 canonical-evaluator placeholder (`IntendedRepresentation`) |
+| `caffe_corpus.json` | [`tools/halo2_production_mlp_caffe_export/`](../tools/halo2_production_mlp_caffe_export/) — auditable pure-NumPy fallback (no Caffe runtime is installable) | Stage 11d.2 canonical-evaluator placeholder (`IntendedRepresentation`) |
+
+`generate-corpus` no longer writes the four framework corpora; each
+exporter owns its file.
+
+Two checks cover these files:
+
+- `tests/cross_framework_corpus.rs` (main CI, pure Rust) — every
+  corpus file carries the ground-truth entries, and the ground truth
+  equals `canonical_evaluate`.
+- [`.github/workflows/production-mlp-exporters.yml`](../.github/workflows/production-mlp-exporters.yml)
+  — runs each exporter on a GitHub-hosted runner against its real
+  runtime: the spec's five-stage `canonical_evaluation` and every
+  `corpus.json` entry must be reproduced, and the committed file must
+  carry the same entries (`rumus_corpus.json` must also be
+  byte-identical to the exporter's output). The PyTorch / TensorFlow /
+  Caffe jobs upload the corpus their runtime regenerated as an
+  artifact; committing those replaces the remaining placeholders'
+  provenance metadata without changing any entry.
 
 ---
 
