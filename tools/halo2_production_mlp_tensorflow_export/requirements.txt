@@ -1,0 +1,5 @@
+# Issue #75 — production-MLP TensorFlow exporter dependencies.
+# Same pins as tools/tensorflow_export/ (no tf.quantization / tf.lite APIs used).
+tensorflow>=2.10,<3.0
+numpy>=1.24
+blake3>=0.3

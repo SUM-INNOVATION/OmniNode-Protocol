@@ -1,0 +1,8 @@
+# Issue #75 — production-MLP PyTorch exporter dependencies.
+# Same pins as tools/pytorch_export/: loose, because the script avoids any
+# framework-version-specific APIs (no torch.quantization, no torch.ao, no
+# torch.jit). CPU-only is sufficient; CI installs the CPU wheel via
+# --extra-index-url https://download.pytorch.org/whl/cpu.
+torch>=2.0,<3.0
+numpy>=1.24
+blake3>=0.3

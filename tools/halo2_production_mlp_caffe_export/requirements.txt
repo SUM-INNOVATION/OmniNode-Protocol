@@ -1,0 +1,6 @@
+# Issue #75 — production-MLP Caffe exporter dependencies.
+# Same pins as tools/caffe_export/. Real Caffe is not pip-installable; the
+# script falls back to the auditable pure-NumPy emulation, which only needs
+# numpy + blake3, and records that it did.
+numpy>=1.24
+blake3>=0.3
