@@ -1,6 +1,6 @@
 # `tools/halo2_production_mlp_regen` — Stage 11d.2 production-MLP fixture regen tool
 
-Standalone Cargo package (not a workspace member) that generates / verifies the committed halo2 production-MLP proof fixtures at `crates/omni-proofs-halo2-production-mlp/fixtures/halo2/`, plus the 16-entry cross-framework corpus under `crates/omni-proofs-halo2-production-mlp/tests/fixtures/`.
+Standalone Cargo package (not a workspace member) that generates / verifies the committed halo2 production-MLP proof fixtures at `crates/omni-proofs-halo2-production-mlp/fixtures/halo2/`, plus the 16-entry ground-truth corpus (`corpus.json`) and `framework_agnostic_corpus.json` under `crates/omni-proofs-halo2-production-mlp/tests/fixtures/`.
 
 ## Why standalone
 
@@ -19,13 +19,12 @@ cargo run --release verify-only
 # params.bin against new EXPECTED_* constants)
 cargo run --release regen
 
-# Regenerate the 16-entry cross-framework corpus + the four
-# framework placeholder corpora (rumus / pytorch / tensorflow /
-# caffe). Currently all entries are computed by the Rust canonical
-# evaluator; per Stage 11d.2 plan §6 decision #8, the production-
-# specific framework exporters are a planned post-11d.2 follow-up.
+# Regenerate the 16-entry ground-truth corpus.json and
+# framework_agnostic_corpus.json from the Rust canonical evaluator.
 cargo run --release generate-corpus
 ```
+
+`generate-corpus` does **not** write the four framework corpora (`rumus_corpus.json`, `pytorch_corpus.json`, `tensorflow_corpus.json`, `caffe_corpus.json`). Each is owned by its exporter under `tools/halo2_production_mlp_{rumus,pytorch,tensorflow,caffe}_export/` (#75), which re-runs `corpus.json` through the real framework runtime and records that runtime's provenance; writing them here would put canonical-evaluator output under a framework's name. After a `corpus.json` change, `tests/cross_framework_corpus.rs` fails until each exporter's `corpus-regen` has been run (the command list is printed by `generate-corpus`). The PyTorch / TensorFlow / Caffe files can also be taken from the artifacts the `production-mlp-exporters` workflow uploads.
 
 Fixtures written by `regen`:
 - `crates/omni-proofs-halo2-production-mlp/fixtures/halo2/params.bin`
