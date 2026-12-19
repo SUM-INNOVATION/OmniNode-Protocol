@@ -97,6 +97,7 @@ BUILD_PATHS=".github/workflows/ci.yml
 .github/workflows/release.yml
 .github/workflows/snip-publication-e2e.yml
 .github/workflows/r0-zkvm-bench.yml
+.github/workflows/production-mlp-exporters.yml
 pyproject.toml
 scripts/acceptance/result-delivery.sh
 scripts/acceptance/routing-controls.sh
