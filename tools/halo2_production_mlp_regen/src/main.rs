@@ -14,8 +14,8 @@
 //!                          the committed `proof_artifact.json`.
 //!                          Used by CI on developer hosts to catch
 //!                          drift.
-//!   - `generate-corpus`  : emit the per-framework corpus JSONs
-//!                          under `tests/fixtures/`.
+//!   - `generate-corpus`  : emit `corpus.json` + `framework_agnostic_corpus.json`
+//!                          under `tests/fixtures/` (not the framework corpora).
 //!
 //! **Off-chain only.** Never touches chain wire / tx /
 //! `InferenceAttestationDigest` / RPC / validator-side verification.
@@ -41,8 +41,9 @@ enum Mode {
     Regen,
     /// Load the committed fixtures and verify.
     VerifyOnly,
-    /// Generate the per-framework corpus JSONs under
-    /// `tests/fixtures/`.
+    /// Generate the ground-truth `corpus.json` and
+    /// `framework_agnostic_corpus.json` under `tests/fixtures/`. The
+    /// four framework corpora are written by their exporters.
     GenerateCorpus,
 }
 
@@ -358,112 +359,54 @@ fn run_generate_corpus() {
         "halo2_production_mlp_regen generate-corpus wrote corpus.json ({n} entries, spec_hash {spec_hash_hex})"
     );
 
-    // Framework corpora. Per the four-equal-primary posture, all
-    // four frameworks (RUMUS, PyTorch, TensorFlow, Caffe) are
-    // committed; but **at Stage 11d.2 none of the production-specific
-    // framework exporters have shipped yet** (Stage 11d.2 plan §6
-    // decision #8: "prefer new production-specific exporters if
-    // adapting existing tools risks touching Stage 11b/11c fixture
-    // paths"). To avoid the misleading-provenance bug flagged in the
-    // first code review (marking RUMUS/PyTorch/TensorFlow corpus
-    // files as `LiveExport` when no framework runtime was actually
-    // invoked), the corpus entries are computed by the Rust
-    // canonical evaluator AND every framework file is marked
-    // `IntendedRepresentation` until the corresponding
-    // `tools/halo2_production_mlp_<framework>_export/` tool lands
-    // (planned for a Stage 11d.2.x follow-up PR).
-    //
-    // The framework-agnostic corpus is the honest exception — it
-    // *is* the Rust canonical evaluator's output, marked
-    // `ManualFixture`. Caffe's `PureNumpyCompatibility` variant
-    // would still imply a pure-NumPy exporter ran, which it didn't
-    // either at Stage 11d.2; so Caffe is also `IntendedRepresentation`
-    // until the production-specific Caffe exporter ships.
-    let frameworks = [
-        (
-            "framework_agnostic_corpus.json",
-            "FrameworkAgnostic",
-            "canonical-evaluator-v1 (crates/omni-proofs-halo2-production-mlp)",
-            "ManualFixture",
-            serde_json::json!({"runtime_mode": "rust-canonical-evaluator"}),
-            "Framework-neutral ground truth (Rust pure-integer arithmetic in canonical.rs).",
-        ),
-        (
-            "rumus_corpus.json",
-            "Rumus",
-            "rumus 0.4.0 (crates.io; MIT OR Apache-2.0) — exporter NOT YET SHIPPED",
-            "IntendedRepresentation",
-            serde_json::json!({
-                "runtime_mode": "placeholder-rust-canonical-evaluator-stand-in",
-                "exporter_status": "not-yet-shipped",
-                "follow_up": "tools/halo2_production_mlp_rumus_export/ (planned, post-Stage-11d.2)",
-                "note": "Entries are the Rust canonical evaluator's output verbatim; framework runtime was NOT invoked at Stage 11d.2 fixture-regen time. Replace this file when the RUMUS exporter lands."
-            }),
-            "Stage 11d.2 placeholder. RUMUS exporter is a planned post-11d.2 follow-up; \
-             entries here come from the Rust canonical evaluator, not RUMUS.",
-        ),
-        (
-            "pytorch_corpus.json",
-            "PyTorch",
-            "torch 2.x — exporter NOT YET SHIPPED",
-            "IntendedRepresentation",
-            serde_json::json!({
-                "runtime_mode": "placeholder-rust-canonical-evaluator-stand-in",
-                "exporter_status": "not-yet-shipped",
-                "follow_up": "tools/halo2_production_mlp_pytorch_export/ (planned, post-Stage-11d.2)",
-                "note": "Entries are the Rust canonical evaluator's output verbatim; framework runtime was NOT invoked at Stage 11d.2 fixture-regen time. Replace this file when the PyTorch exporter lands."
-            }),
-            "Stage 11d.2 placeholder. PyTorch exporter is a planned post-11d.2 follow-up; \
-             entries here come from the Rust canonical evaluator, not PyTorch.",
-        ),
-        (
-            "tensorflow_corpus.json",
-            "TensorFlow",
-            "tensorflow 2.x — exporter NOT YET SHIPPED",
-            "IntendedRepresentation",
-            serde_json::json!({
-                "runtime_mode": "placeholder-rust-canonical-evaluator-stand-in",
-                "exporter_status": "not-yet-shipped",
-                "follow_up": "tools/halo2_production_mlp_tensorflow_export/ (planned, post-Stage-11d.2)",
-                "note": "Entries are the Rust canonical evaluator's output verbatim; framework runtime was NOT invoked at Stage 11d.2 fixture-regen time. Replace this file when the TensorFlow exporter lands."
-            }),
-            "Stage 11d.2 placeholder. TensorFlow exporter is a planned post-11d.2 follow-up; \
-             entries here come from the Rust canonical evaluator, not TensorFlow.",
-        ),
-        (
-            "caffe_corpus.json",
-            "Caffe",
-            "Caffe (legacy) — exporter NOT YET SHIPPED",
-            "IntendedRepresentation",
-            serde_json::json!({
-                "runtime_mode": "placeholder-rust-canonical-evaluator-stand-in",
-                "exporter_status": "not-yet-shipped",
-                "caffe_runtime_present": false,
-                "follow_up": "tools/halo2_production_mlp_caffe_export/ (planned, post-Stage-11d.2)",
-                "note": "Entries are the Rust canonical evaluator's output verbatim; neither a Caffe runtime nor the pure-NumPy fallback was invoked at Stage 11d.2 fixture-regen time. Replace this file when the Caffe exporter lands."
-            }),
-            "Stage 11d.2 placeholder. Caffe exporter is a planned post-11d.2 follow-up; \
-             entries here come from the Rust canonical evaluator, not Caffe.",
-        ),
-    ];
+    // Framework-agnostic corpus. This one *is* the Rust canonical
+    // evaluator's output, so this tool writes it (`ManualFixture`).
+    let payload = serde_json::json!({
+        "framework": "FrameworkAgnostic",
+        "framework_version": "canonical-evaluator-v1 (crates/omni-proofs-halo2-production-mlp)",
+        "generation_mode": "ManualFixture",
+        "generator_metadata": {"runtime_mode": "rust-canonical-evaluator"},
+        "spec_name": PRODUCTION_SPEC_NAME,
+        "spec_version": PRODUCTION_SPEC_VERSION,
+        "spec_hash": spec_hash_hex,
+        "tensor_encoding": "i16-little-endian",
+        "description": "Framework-neutral ground truth (Rust pure-integer arithmetic in canonical.rs).",
+        "entries": entries,
+    });
+    write_corpus_file("framework_agnostic_corpus.json", &payload);
+    println!("  wrote framework_agnostic_corpus.json");
 
-    for (filename, framework, version, gen_mode, gen_meta, notes) in frameworks {
-        let payload = serde_json::json!({
-            "framework": framework,
-            "framework_version": version,
-            "generation_mode": gen_mode,
-            "generator_metadata": gen_meta,
-            "spec_name": PRODUCTION_SPEC_NAME,
-            "spec_version": PRODUCTION_SPEC_VERSION,
-            "spec_hash": spec_hash_hex,
-            "tensor_encoding": "i16-little-endian",
-            "description": notes,
-            "entries": entries.clone(),
-        });
-        write_corpus_file(filename, &payload);
-        println!("  wrote {filename}");
+    // The four framework corpora (RUMUS, PyTorch, TensorFlow, Caffe)
+    // are NOT written here. Each belongs to its exporter under
+    // `tools/halo2_production_mlp_<framework>_export/` (#75), which
+    // re-runs corpus.json through the real framework runtime, refuses
+    // to write on any drift, and records that runtime's provenance.
+    // Writing them from the canonical evaluator would put
+    // canonical-evaluator output under a framework's name — the
+    // misleading-provenance bug the Stage 11d.2 review flagged — and
+    // would overwrite runtime-produced files. After a corpus.json
+    // change, `cross_framework_corpus` fails until each exporter has
+    // re-run.
+    println!(
+        "Framework corpora are written by their exporters, not by this tool. \
+         After a corpus.json change, run:"
+    );
+    for cmd in EXPORTER_CORPUS_REGEN_COMMANDS {
+        println!("  {cmd}");
     }
 }
+
+/// Regen commands for the four per-framework corpora, each owned by
+/// its exporter (#75). The production-MLP exporters workflow
+/// (`.github/workflows/production-mlp-exporters.yml`) runs the same
+/// exporters and uploads each Python runtime's regenerated corpus as
+/// an artifact.
+const EXPORTER_CORPUS_REGEN_COMMANDS: [&str; 4] = [
+    "cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-regen",
+    "python3 tools/halo2_production_mlp_pytorch_export/halo2_production_mlp_pytorch_export.py corpus-regen",
+    "python3 tools/halo2_production_mlp_tensorflow_export/halo2_production_mlp_tensorflow_export.py corpus-regen",
+    "python3 tools/halo2_production_mlp_caffe_export/halo2_production_mlp_caffe_export.py corpus-regen",
+];
 
 fn write_corpus_file(filename: &str, payload: &serde_json::Value) {
     let path = workspace_root()
