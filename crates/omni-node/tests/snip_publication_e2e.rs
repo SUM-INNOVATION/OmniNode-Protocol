@@ -7,7 +7,7 @@
 //! OMNI_E2E_SUMCHAIN=<sum-chain>/target/release/sumchain
 //! OMNI_E2E_SETUP_LOCAL_TESTNET=<sum-chain>/target/release/setup-local-testnet
 //! OMNI_E2E_SUM_NODE=<SNIP>/target/release/sum-node
-//! cargo test -p omni-node --test snip_publication_e2e -- --ignored --nocapture
+//! cargo test -p omni-node --test snip_publication_e2e -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! Synthetic and local only. `setup-local-testnet --mode smoke` generates a
@@ -53,8 +53,39 @@
 //! exactly one block and no refused duplicate registration anywhere; the chain's
 //! record of a root keeps its `created_at` across retries; and no failing run
 //! leaves a result file.
+//!
+//! # Issue #132: `fetch_set` against real SNIP archives
+//!
+//! A second ignored test starts its own devnet the same way (the two tests
+//! take a lock, so two devnets never run at once) and drives
+//! `OmniStore::fetch_set` through the real `SnipV2Cli`, with no fake adapter.
+//! Four synthetic GGUF models are ingested with `OmniStore::ingest_model` and
+//! published with `OmniStore::publish_to_snip`. In one of them, a shard's
+//! SNIP V2 reference names a copy of the shard with one byte changed. The
+//! caller supplies the model-hash → manifest-root map (OmniNode keeps no
+//! index) and fetches into fresh stores:
+//!
+//! 1. three models in one call, in an order other than the publication order:
+//!    one progress surface (the exact event sequence), the manifests in request
+//!    order, every shard in the store hashing to its published BLAKE3; on
+//!    Linux, the process's peak resident memory grows by less than half the
+//!    largest shard (8 MiB), after a positive control showing that the probe
+//!    sees a shard-sized allocation;
+//! 2. the chain RPC lost after the first model: one `SetFetchError` naming
+//!    the failing model and the completed one; the completed model's shards
+//!    stay, nothing of the others is in the store; the retry skips the
+//!    completed model's shards and fetches the rest;
+//! 3. a map entry naming another model's manifest: refused as `WrongModel`,
+//!    the manifest directory left as it was; a model the map lacks: refused
+//!    before any download;
+//! 4. the tampered shard: SNIP serves the changed bytes, and the streaming
+//!    verification refuses them (`IntegrityMismatch` with the changed bytes'
+//!    BLAKE3); the shard never appears in the store, and no staging remains.
+//!
+//! Run the two tests one at a time (`--test-threads=1`): other tests running
+//! beside the memory probe would raise the measured peak.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -69,8 +100,13 @@ use omni_contributor::{
     VerificationRequirement,
 };
 use omni_store::snip_v2_publish::{SnipV2FileInfo, public_object_root};
-use omni_store::{SnipV2Cli, SnipV2CliConfig};
-use omni_types::phase5::SnipV2ObjectId;
+use omni_store::{
+    OmniStore, PublishReport, SetFetchError, SetFetchEvent, SetFetchFailure, SnipV2Cli,
+    SnipV2CliConfig, SnipV2Error, StoreError,
+};
+use omni_types::config::StoreConfig;
+use omni_types::model::{ModelManifest, ShardDescriptor};
+use omni_types::phase5::{SnipV2Lifecycle, SnipV2ObjectId, SnipV2ObjectRef};
 
 const CHAIN_ID: u64 = 1337;
 /// `sum-node register-node` default stake.
@@ -91,6 +127,30 @@ fn env_path(name: &str) -> PathBuf {
     let p = PathBuf::from(v);
     assert!(p.is_file(), "{name}={} is not a file", p.display());
     p
+}
+
+/// One devnet at a time: each ignored test starts its own, and SNIP's
+/// processes find each other by mDNS, so two devnets at once would see each
+/// other's archives.
+static ONE_DEVNET: Mutex<()> = Mutex::new(());
+
+fn one_devnet_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    ONE_DEVNET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A fresh directory for one run; `OMNI_E2E_KEEP` keeps it, pass or fail.
+fn e2e_run_dir(prefix: &str) -> (Option<tempfile::TempDir>, PathBuf) {
+    let tmp = tempfile::Builder::new().prefix(prefix).tempdir().unwrap();
+    if std::env::var_os("OMNI_E2E_KEEP").is_some() {
+        let p = tmp.keep();
+        eprintln!("[e2e] keeping {}", p.display());
+        (None, p)
+    } else {
+        let p = tmp.path().to_path_buf();
+        (Some(tmp), p)
+    }
 }
 
 fn free_port() -> u16 {
@@ -886,19 +946,8 @@ fn response_bytes(tag: u8) -> Vec<u8> {
 #[test]
 #[ignore = "needs a local SUM Chain devnet and SNIP binaries; see the module docs"]
 fn run_job_publishes_its_response_idempotently_against_a_real_devnet() {
-    let tmp = tempfile::Builder::new()
-        .prefix("omni-149-e2e-")
-        .tempdir()
-        .unwrap();
-    // `OMNI_E2E_KEEP` keeps the directory, pass or fail.
-    let (_tmp_guard, run_dir) = if std::env::var_os("OMNI_E2E_KEEP").is_some() {
-        let p = tmp.keep();
-        eprintln!("[e2e] keeping {}", p.display());
-        (None, p)
-    } else {
-        let p = tmp.path().to_path_buf();
-        (Some(tmp), p)
-    };
+    let _one = one_devnet_at_a_time();
+    let (_tmp_guard, run_dir) = e2e_run_dir("omni-149-e2e-");
     let dev = Devnet::start(&run_dir);
     let client = dev.address("client");
     let funder = dev.address("funder");
@@ -1314,6 +1363,824 @@ fn run_job_publishes_its_response_idempotently_against_a_real_devnet() {
     eprintln!("[e2e] every root registered once; no refused duplicate registration");
 
     drop(dev);
+}
+
+// ── Issue #132: fetch a set of models from real SNIP archives ────────────────
+
+const KIB: u64 = 1 << 10;
+const MIB: u64 = 1 << 20;
+
+/// `sum-node` with its own SNIP store. `SnipV2Cli` hands `sum-node` its
+/// endpoint and key (`SUM_RPC_URL`, `SUM_KEY_FILE`) and leaves the store
+/// directory and chain id to `SUM_STORE_DIR` and `SUM_CHAIN_ID` in the
+/// environment it inherits, which this test process does not set. The
+/// wrapper sets them, then runs the real binary with the same arguments.
+fn sum_node_with_store(dir: &Path, sum_node: &Path, name: &str) -> PathBuf {
+    let script = dir.join(format!("sum-node-{name}.sh"));
+    write_script(
+        &script,
+        &format!(
+            "SUM_STORE_DIR='{store}' SUM_CHAIN_ID={CHAIN_ID} RUST_LOG=info exec '{bin}' \"$@\"",
+            store = dir.join(format!("store-{name}")).display(),
+            bin = sum_node.display(),
+        ),
+    );
+    script
+}
+
+/// The real SNIP V2 adapter, signing as `role`, with the SNIP store `name`.
+fn snip_adapter(dev: &Devnet, name: &str, role: &str, rpc_url: &str) -> SnipV2Cli {
+    SnipV2Cli::new(SnipV2CliConfig {
+        binary_path: sum_node_with_store(&dev.dir, &dev.sum_node, name),
+        rpc_url: Some(rpc_url.to_string()),
+        key_file: Some(dev.key_files[role].clone()),
+        ..SnipV2CliConfig::default()
+    })
+}
+
+/// The bytes of block `index` of the synthetic model `name`: incompressible,
+/// and distinct for every model and block.
+fn block_bytes(name: &str, index: usize) -> blake3::OutputReader {
+    let mut h = blake3::Hasher::new();
+    h.update(b"issue-132 e2e block")
+        .update(name.as_bytes())
+        .update(&(index as u64).to_le_bytes());
+    h.finalize_xof()
+}
+
+/// Write a synthetic GGUF v3 model to `path`: one 1-D F16 tensor per
+/// transformer block (`blk.<i>.attn_q.weight`), `blocks[i]` bytes each,
+/// streamed to disk 64 KiB at a time. Returns its model hash (BLAKE3 of the
+/// file, as `ModelManifest::model_hash` holds it).
+fn write_model(path: &Path, name: &str, blocks: &[u64]) -> String {
+    fn put_str(buf: &mut Vec<u8>, s: &str) {
+        buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    }
+    let mut header = Vec::new();
+    header.extend_from_slice(b"GGUF");
+    header.extend_from_slice(&3u32.to_le_bytes());
+    header.extend_from_slice(&(blocks.len() as u64).to_le_bytes()); // tensors
+    header.extend_from_slice(&2u64.to_le_bytes()); // metadata entries
+    for (key, value) in [("general.architecture", "llama"), ("general.name", name)] {
+        put_str(&mut header, key);
+        header.extend_from_slice(&8u32.to_le_bytes()); // STRING
+        put_str(&mut header, value);
+    }
+    let mut offset = 0u64;
+    for (i, &len) in blocks.iter().enumerate() {
+        assert_eq!(len % 32, 0, "every tensor stays 32-byte aligned");
+        put_str(&mut header, &format!("blk.{i}.attn_q.weight"));
+        header.extend_from_slice(&1u32.to_le_bytes()); // 1-D
+        header.extend_from_slice(&(len / 2).to_le_bytes()); // F16 elements
+        header.extend_from_slice(&1u32.to_le_bytes()); // F16
+        header.extend_from_slice(&offset.to_le_bytes());
+        offset += len;
+    }
+    while header.len() % 32 != 0 {
+        header.push(0);
+    }
+
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut hash = blake3::Hasher::new();
+    file.write_all(&header).unwrap();
+    hash.update(&header);
+    let mut piece = vec![0u8; 64 * 1024];
+    for (i, &len) in blocks.iter().enumerate() {
+        let mut bytes = block_bytes(name, i);
+        let mut left = len as usize;
+        while left > 0 {
+            let n = left.min(piece.len());
+            bytes.fill(&mut piece[..n]);
+            file.write_all(&piece[..n]).unwrap();
+            hash.update(&piece[..n]);
+            left -= n;
+        }
+    }
+    file.into_inner().unwrap().sync_all().unwrap();
+    hash.finalize().to_hex().to_string()
+}
+
+/// A model published to SNIP V2 by [`publish_model`].
+struct Published {
+    name: &'static str,
+    model_hash: String,
+    /// Its shards, as the SNIP copy of its manifest lists them.
+    shards: Vec<ShardDescriptor>,
+    /// Its manifest's SNIP V2 root: what the set's registry records.
+    root: SnipV2ObjectId,
+}
+
+impl Published {
+    fn hash(&self) -> &str {
+        &self.model_hash
+    }
+}
+
+/// A shard whose SNIP V2 reference names other bytes (see [`publish_model`]).
+struct Substitute {
+    index: usize,
+    /// BLAKE3 and CID of the bytes the reference names.
+    blake3: String,
+    cid: String,
+}
+
+/// Write the synthetic model `name` and publish it as an operator does:
+/// `OmniStore::ingest_model`, then `OmniStore::publish_to_snip` through the
+/// real adapter. With `substitute = Some(i)`, shard `i`'s SNIP V2 reference
+/// names a copy of the shard with one byte changed, published on its own,
+/// while the manifest keeps the real shard's CID and BLAKE3: what a reader
+/// sees when a stored shard has been tampered with.
+fn publish_model(
+    dev: &Devnet,
+    store: &OmniStore,
+    publisher: &SnipV2Cli,
+    name: &'static str,
+    blocks: &[u64],
+    substitute: Option<usize>,
+) -> (Published, Option<Substitute>) {
+    let models = dev.dir.join("models");
+    std::fs::create_dir_all(&models).unwrap();
+    let gguf = models.join(format!("{name}.gguf"));
+    let model_hash = write_model(&gguf, name, blocks);
+    let mut manifest = store.ingest_model(&gguf).unwrap();
+    assert_eq!(manifest.model_hash, model_hash, "{name}: model hash");
+    let sizes: Vec<u64> = manifest.shards.iter().map(|s| s.size_bytes).collect();
+    assert_eq!(sizes, blocks, "{name}: one shard per block");
+
+    let substitute = substitute.map(|index| {
+        let shard = &manifest.shards[index];
+        let mut bytes = store.local.get(&shard.cid).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0x01;
+        let path = models.join(format!("{name}.shard-{index}.substitute"));
+        std::fs::write(&path, &bytes).unwrap();
+        let object = publisher
+            .ingest_public(&path)
+            .unwrap_or_else(|e| panic!("{name}: publish the substitute: {e}"));
+        assert_eq!(
+            object.merkle_root,
+            public_object_root(&bytes),
+            "SNIP's root = ours"
+        );
+        manifest.shards[index].snip_v2 = Some(SnipV2ObjectRef {
+            merkle_root: object.merkle_root,
+            lifecycle: object.lifecycle,
+            plaintext_size_bytes: Some(bytes.len() as u64),
+        });
+        Substitute {
+            index,
+            blake3: blake3::hash(&bytes).to_hex().to_string(),
+            cid: omni_store::cid_from_data(&bytes),
+        }
+    });
+
+    let manifest_path = models.join(format!("{name}.manifest"));
+    omni_store::manifest::write_manifest(&manifest, &manifest_path).unwrap();
+    let report = store
+        .publish_to_snip(publisher, &mut manifest, &manifest_path)
+        .unwrap_or_else(|e| panic!("{name}: publish_to_snip: {e}"));
+    let substituted = usize::from(substitute.is_some());
+    assert_eq!(
+        report,
+        PublishReport {
+            shards_published: blocks.len() - substituted,
+            shards_skipped_already_populated: substituted,
+            manifest_published: true,
+            manifest_skipped_already_populated: false,
+        },
+        "{name}"
+    );
+    let manifest_ref = manifest
+        .snip_v2
+        .take()
+        .expect("publish_to_snip records the manifest's root");
+    assert_eq!(manifest_ref.lifecycle, SnipV2Lifecycle::Active, "{name}");
+    let shard_roots = manifest
+        .shards
+        .iter()
+        .map(|s| s.snip_v2.as_ref().unwrap().merkle_root);
+    for root in std::iter::once(manifest_ref.merkle_root).chain(shard_roots) {
+        assert_eq!(
+            dev.record(&root).map(|r| r.lifecycle),
+            Some(1),
+            "{name}: {root} is Active on chain"
+        );
+    }
+    eprintln!(
+        "[e2e #132] published {name}: model_hash={model_hash} shard_bytes={sizes:?} \
+         manifest_root={}",
+        manifest_ref.merkle_root
+    );
+    let published = Published {
+        name,
+        model_hash,
+        shards: manifest.shards,
+        root: manifest_ref.merkle_root,
+    };
+    (published, substitute)
+}
+
+/// A [`SetFetchEvent`], owned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Resolved(usize),
+    Manifest {
+        index: usize,
+        model: String,
+        shards: usize,
+    },
+    Ready {
+        index: usize,
+        model: String,
+        downloaded: usize,
+        cached: usize,
+    },
+}
+
+impl Step {
+    fn of(event: &SetFetchEvent<'_>) -> Step {
+        match event {
+            SetFetchEvent::Resolved { models } => Step::Resolved(*models),
+            SetFetchEvent::ManifestRestored {
+                index,
+                model_hash,
+                shards,
+            } => Step::Manifest {
+                index: *index,
+                model: model_hash.to_string(),
+                shards: *shards,
+            },
+            SetFetchEvent::ModelReady {
+                index,
+                model_hash,
+                report,
+            } => Step::Ready {
+                index: *index,
+                model: model_hash.to_string(),
+                downloaded: report.shards_downloaded,
+                cached: report.shards_skipped_already_cached,
+            },
+        }
+    }
+
+    /// The two events of model `m` at `index`: its manifest, then its
+    /// shards, all downloaded or (`cached`) all already in the store.
+    fn model(index: usize, m: &Published, cached: bool) -> [Step; 2] {
+        let n = m.shards.len();
+        [
+            Step::Manifest {
+                index,
+                model: m.model_hash.clone(),
+                shards: n,
+            },
+            Step::Ready {
+                index,
+                model: m.model_hash.clone(),
+                downloaded: if cached { 0 } else { n },
+                cached: if cached { n } else { 0 },
+            },
+        ]
+    }
+}
+
+/// One `fetch_set` call: its result and every event it reported, in order.
+/// `on_event` runs after each event is recorded.
+fn fetch_models(
+    store: &OmniStore,
+    adapter: &SnipV2Cli,
+    registry: &HashMap<String, SnipV2ObjectId>,
+    manifest_dir: &Path,
+    set: &[&str],
+    mut on_event: impl FnMut(&SetFetchEvent<'_>),
+) -> (Result<Vec<ModelManifest>, SetFetchError>, Vec<Step>) {
+    let mut steps = Vec::new();
+    let result = store.fetch_set(adapter, registry, manifest_dir, set, |event| {
+        steps.push(Step::of(&event));
+        on_event(&event);
+    });
+    (result, steps)
+}
+
+fn file_blake3(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash = blake3::Hasher::new();
+    std::io::copy(&mut file, &mut hash).unwrap();
+    Some(hash.finalize().to_hex().to_string())
+}
+
+/// Every shard of `m` is in `store`, and its bytes hash to the published
+/// BLAKE3 (read back here, independently of the store's own check).
+fn assert_in_store(store: &OmniStore, m: &Published, what: &str) {
+    for s in &m.shards {
+        let path = store.local.shard_path(&s.cid).unwrap();
+        assert_eq!(
+            file_blake3(&path).as_deref(),
+            Some(s.blake3_hash.as_str()),
+            "{what}: {} shard {} ({})",
+            m.name,
+            s.shard_index,
+            s.cid
+        );
+    }
+}
+
+/// No shard of `m` is in `store`.
+fn assert_not_in_store(store: &OmniStore, m: &Published, what: &str) {
+    for s in &m.shards {
+        assert!(
+            !store.has_shard(&s.cid),
+            "{what}: {} shard {} is in the store",
+            m.name,
+            s.shard_index
+        );
+    }
+}
+
+/// The names in `dir` that begin with `prefix`, sorted.
+fn names_with_prefix(dir: &Path, prefix: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(prefix))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Every file in `dir` with its bytes, sorted by name.
+fn dir_contents(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    names_with_prefix(dir, "")
+        .into_iter()
+        .map(|n| {
+            let bytes = std::fs::read(dir.join(&n)).unwrap();
+            (n, bytes)
+        })
+        .collect()
+}
+
+/// No staging is left: none of the store's publication attempts
+/// (`.publish-*`) and none of `fetch_set`'s manifest attempts (`.fetch-set-*`).
+fn assert_no_staging(store: &OmniStore, manifest_dir: &Path, what: &str) {
+    assert_eq!(
+        names_with_prefix(store.local.root(), ".publish-"),
+        Vec::<String>::new(),
+        "{what}: store staging"
+    );
+    assert_eq!(
+        names_with_prefix(manifest_dir, ".fetch-set-"),
+        Vec::<String>::new(),
+        "{what}: manifest staging"
+    );
+}
+
+/// `got` are the manifests of `want`, in that order, as published (the SNIP
+/// copy, which has no top-level self-pointer), and each is in `manifest_dir`
+/// under its model hash.
+fn assert_manifests(got: &[ModelManifest], want: &[&Published], manifest_dir: &Path) {
+    let got_hashes: Vec<&str> = got.iter().map(|m| m.model_hash.as_str()).collect();
+    let want_hashes: Vec<&str> = want.iter().map(|m| m.hash()).collect();
+    assert_eq!(got_hashes, want_hashes, "manifests in request order");
+    for (g, w) in got.iter().zip(want) {
+        assert_eq!(g.shards, w.shards, "{}: shards as published", w.name);
+        assert!(g.snip_v2.is_none(), "{}: no self-pointer", w.name);
+        let file = manifest_dir.join(format!("{}.manifest.json", w.model_hash));
+        let on_disk = omni_store::manifest::read_manifest(&file).unwrap();
+        assert_eq!(
+            (on_disk.model_hash.as_str(), &on_disk.shards),
+            (w.hash(), &w.shards),
+            "{}: manifest file",
+            w.name
+        );
+    }
+}
+
+/// This process's resident memory high-water mark, in bytes (Linux; `None`
+/// elsewhere).
+fn peak_rss() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kib: u64 = status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .expect("VmHWM in /proc/self/status")
+        .trim()
+        .trim_end_matches("kB")
+        .trim()
+        .parse()
+        .unwrap();
+    Some(kib * 1024)
+}
+
+/// Run `f`, and say how far it raised this process's resident high-water
+/// mark: on Linux the mark is first reset to the current resident size
+/// (`5` written to `/proc/self/clear_refs`). `None` elsewhere.
+fn peak_rss_growth<T>(f: impl FnOnce() -> T) -> (T, Option<u64>) {
+    let base = if cfg!(target_os = "linux") {
+        std::fs::write("/proc/self/clear_refs", "5").expect("reset the resident high-water mark");
+        peak_rss()
+    } else {
+        None
+    };
+    let out = f();
+    let growth = base.map(|base| peak_rss().unwrap().saturating_sub(base));
+    (out, growth)
+}
+
+#[test]
+#[ignore = "needs a local SUM Chain devnet and SNIP binaries; see the module docs"]
+fn fetch_set_fetches_a_model_set_from_real_snip_archives_and_verifies_every_shard() {
+    let _one = one_devnet_at_a_time();
+    let (_tmp_guard, run_dir) = e2e_run_dir("omni-132-e2e-");
+    let dev = Devnet::start(&run_dir);
+    let open_store = |name: &str| {
+        OmniStore::new(StoreConfig {
+            store_dir: dev.dir.join(name),
+            layers_per_shard: 1,
+            ..StoreConfig::default()
+        })
+        .unwrap()
+    };
+
+    // ── Publication: four models, each as an operator publishes one ──────
+    let publisher = snip_adapter(&dev, "publisher", "verifier", &dev.rpc_url);
+    let source = open_store("omni-publisher");
+    let largest = 8 * MIB;
+    let (alpha, _) = publish_model(
+        &dev,
+        &source,
+        &publisher,
+        "alpha",
+        &[largest, 96 * KIB],
+        None,
+    );
+    let (beta, _) = publish_model(
+        &dev,
+        &source,
+        &publisher,
+        "beta",
+        &[64 * KIB, 160 * KIB],
+        None,
+    );
+    let (gamma, _) = publish_model(
+        &dev,
+        &source,
+        &publisher,
+        "gamma",
+        &[48 * KIB, 48 * KIB + 32, MIB + 32],
+        None,
+    );
+    let (tampered, substitute) = publish_model(
+        &dev,
+        &source,
+        &publisher,
+        "tampered",
+        &[64 * KIB, 64 * KIB],
+        Some(1),
+    );
+    let substitute = substitute.unwrap();
+
+    // The caller supplies where each model's manifest is (issue #132): the
+    // registry that names the set records each model's manifest root next to
+    // its model hash, and the caller passes that map to `fetch_set`. OmniNode
+    // keeps no index.
+    let registry: HashMap<String, SnipV2ObjectId> = [&alpha, &beta, &gamma, &tampered]
+        .iter()
+        .map(|m| (m.model_hash.clone(), m.root))
+        .collect();
+
+    // ── 1. One operation: three models, one progress surface ─────────────
+    let fetcher = snip_adapter(&dev, "fetcher", "funder", &dev.rpc_url);
+    let store = open_store("omni-fetcher");
+    let manifests = dev.dir.join("manifests");
+    std::fs::create_dir(&manifests).unwrap();
+    let set = [&gamma, &alpha, &beta];
+    let hashes: Vec<&str> = set.iter().map(|m| m.hash()).collect();
+
+    // Positive control: the probe sees a shard-sized allocation.
+    let (_, control) = peak_rss_growth(|| std::hint::black_box(vec![1u8; largest as usize]).len());
+    if let Some(control) = control {
+        assert!(
+            control >= largest,
+            "the probe must see a {largest}-byte allocation; it saw {control}"
+        );
+    }
+    let ((result, steps), growth) =
+        peak_rss_growth(|| fetch_models(&store, &fetcher, &registry, &manifests, &hashes, |_| {}));
+    let fetched = result.unwrap_or_else(|e| panic!("fetch_set: {e} ({e:?})"));
+    let mut want = vec![Step::Resolved(3)];
+    for (i, m) in set.iter().enumerate() {
+        want.extend(Step::model(i, m, false));
+    }
+    assert_eq!(steps, want, "one progress surface, in request order");
+    assert_manifests(&fetched, &set, &manifests);
+    for m in set {
+        assert_in_store(&store, m, "1");
+    }
+    assert_not_in_store(&store, &tampered, "1");
+    assert_no_staging(&store, &manifests, "1");
+    eprintln!(
+        "[e2e #132] 1. one operation: fetch_set([gamma, alpha, beta]) returned their \
+         manifests in request order; events: Resolved(3), then ManifestRestored and \
+         ModelReady for each model in order ({} events); all {} shards in the store \
+         hash to their published BLAKE3",
+        steps.len(),
+        set.iter().map(|m| m.shards.len()).sum::<usize>()
+    );
+    match (control, growth) {
+        (Some(control), Some(growth)) => {
+            assert!(
+                growth < largest / 2,
+                "fetching a set with a {largest}-byte shard raised the peak resident memory \
+                 by {growth} bytes"
+            );
+            eprintln!(
+                "[e2e #132] 1. streaming: largest shard {largest} bytes; peak resident memory \
+                 +{growth} bytes during fetch_set (bound {}; positive control +{control})",
+                largest / 2
+            );
+        }
+        _ => eprintln!("[e2e #132] 1. streaming: peak resident memory not measured (Linux only)"),
+    }
+
+    // ── 2. Partial failure: the chain RPC lost after the first model ─────
+    let proxy = RpcProxy::start(dev.rpc_addr);
+    let via_proxy = snip_adapter(&dev, "fetcher-2", "funder", &proxy.url);
+    let store2 = open_store("omni-fetcher-2");
+    let manifests2 = dev.dir.join("manifests-2");
+    std::fs::create_dir(&manifests2).unwrap();
+    let set2 = [&beta, &gamma, &alpha];
+    let hashes2: Vec<&str> = set2.iter().map(|m| m.hash()).collect();
+    let (result, steps) = fetch_models(
+        &store2,
+        &via_proxy,
+        &registry,
+        &manifests2,
+        &hashes2,
+        |event| {
+            if matches!(event, SetFetchEvent::ModelReady { index: 0, .. }) {
+                proxy.cut();
+            }
+        },
+    );
+    let err = result.expect_err("the set fails once the chain RPC is lost");
+    let mut want = vec![Step::Resolved(3)];
+    want.extend(Step::model(0, &beta, false));
+    assert_eq!(steps, want, "no event after the failure");
+    assert_eq!(
+        (err.requested, err.index, err.completed.clone()),
+        (3, 1, vec![beta.model_hash.clone()]),
+        "{err}"
+    );
+    assert!(
+        matches!(
+            &err.failure,
+            SetFetchFailure::Manifest {
+                model_hash,
+                source: StoreError::SnipV2(SnipV2Error::DownloadFailed { .. }),
+            } if *model_hash == gamma.model_hash
+        ),
+        "{err:?}"
+    );
+    assert_in_store(&store2, &beta, "2");
+    assert_not_in_store(&store2, &gamma, "2");
+    assert_not_in_store(&store2, &alpha, "2");
+    assert_eq!(
+        names_with_prefix(&manifests2, ""),
+        vec![format!("{}.manifest.json", beta.model_hash)],
+        "only the completed model's manifest"
+    );
+    assert_no_staging(&store2, &manifests2, "2");
+    eprintln!("[e2e #132] 2. chain RPC lost after the first model: {err}");
+
+    proxy.restore();
+    let (result, steps) = fetch_models(
+        &store2,
+        &via_proxy,
+        &registry,
+        &manifests2,
+        &hashes2,
+        |_| {},
+    );
+    let fetched = result.unwrap_or_else(|e| panic!("retry: {e} ({e:?})"));
+    let mut want = vec![Step::Resolved(3)];
+    want.extend(Step::model(0, &beta, true));
+    want.extend(Step::model(1, &gamma, false));
+    want.extend(Step::model(2, &alpha, false));
+    assert_eq!(steps, want, "the retry skips the completed model's shards");
+    assert_manifests(&fetched, &set2, &manifests2);
+    for m in set2 {
+        assert_in_store(&store2, m, "2 retry");
+    }
+    assert_no_staging(&store2, &manifests2, "2 retry");
+    eprintln!(
+        "[e2e #132] 2. retry: beta's {} shards skipped as cached and verified; gamma and \
+         alpha downloaded; the set complete",
+        beta.shards.len()
+    );
+
+    // ── 3. Mismatch: a map entry naming another model's manifest ─────────
+    let mut misdirected = registry.clone();
+    misdirected.insert(beta.model_hash.clone(), alpha.root);
+    let before = dir_contents(&manifests);
+    let (result, steps) = fetch_models(
+        &store,
+        &fetcher,
+        &misdirected,
+        &manifests,
+        &[gamma.hash(), beta.hash()],
+        |_| {},
+    );
+    let err = result.expect_err("another model's manifest is refused");
+    let mut want = vec![Step::Resolved(2)];
+    want.extend(Step::model(0, &gamma, true));
+    assert_eq!(steps, want);
+    assert_eq!(
+        (err.requested, err.index, err.completed.clone()),
+        (2, 1, vec![gamma.model_hash.clone()]),
+        "{err}"
+    );
+    assert!(
+        matches!(
+            &err.failure,
+            SetFetchFailure::WrongModel { requested, found }
+                if *requested == beta.model_hash && *found == alpha.model_hash
+        ),
+        "{err:?}"
+    );
+    assert_eq!(
+        dir_contents(&manifests),
+        before,
+        "the manifest directory is left as it was"
+    );
+    assert_no_staging(&store, &manifests, "3");
+    eprintln!("[e2e #132] 3. map entry naming another model's manifest: {err}");
+
+    // A model the map lacks: refused before anything is downloaded.
+    let unknown = blake3::hash(b"issue-132 e2e: a model no registry lists")
+        .to_hex()
+        .to_string();
+    let (result, steps) = fetch_models(
+        &store,
+        &fetcher,
+        &registry,
+        &manifests,
+        &[gamma.hash(), unknown.as_str()],
+        |_| {},
+    );
+    let err = result.expect_err("an unresolved model is refused");
+    assert_eq!(steps, Vec::<Step>::new(), "refused before the set resolved");
+    assert_eq!((err.requested, err.index, err.completed.len()), (2, 1, 0));
+    assert!(
+        matches!(&err.failure, SetFetchFailure::Unresolved(h) if *h == unknown),
+        "{err:?}"
+    );
+    assert_eq!(dir_contents(&manifests), before);
+    eprintln!("[e2e #132] 3. model missing from the map: {err}");
+
+    // ── 4. Tampering: SNIP serves a shard that is not the manifest's ─────
+    let (result, steps) = fetch_models(
+        &store,
+        &fetcher,
+        &registry,
+        &manifests,
+        &[alpha.hash(), tampered.hash()],
+        |_| {},
+    );
+    let err = result.expect_err("the tampered shard is refused");
+    let mut want = vec![Step::Resolved(2)];
+    want.extend(Step::model(0, &alpha, true));
+    want.push(Step::model(1, &tampered, false)[0].clone());
+    assert_eq!(steps, want, "no ModelReady for the tampered model");
+    assert_eq!(
+        (err.requested, err.index, err.completed.clone()),
+        (2, 1, vec![alpha.model_hash.clone()]),
+        "{err}"
+    );
+    let shard = &tampered.shards[substitute.index];
+    assert!(
+        matches!(
+            &err.failure,
+            SetFetchFailure::Shards {
+                model_hash,
+                source: StoreError::IntegrityMismatch { expected, actual },
+            } if *model_hash == tampered.model_hash
+                && *expected == shard.blake3_hash
+                && *actual == substitute.blake3
+        ),
+        "the refusal names the manifest's BLAKE3 and that of the bytes SNIP served: {err:?}"
+    );
+    // The shards before it were verified and kept; the refused bytes never
+    // became visible, under either CID.
+    for s in &tampered.shards[..substitute.index] {
+        let path = store.local.shard_path(&s.cid).unwrap();
+        assert_eq!(file_blake3(&path).as_deref(), Some(s.blake3_hash.as_str()));
+    }
+    assert!(
+        !store.has_shard(&shard.cid),
+        "the refused shard is not in the store"
+    );
+    assert!(!store.has_shard(&substitute.cid));
+    assert_no_staging(&store, &manifests, "4");
+    eprintln!("[e2e #132] 4. tampered shard: {err}");
+
+    eprintln!("[e2e #132] every case passed");
+    drop(dev);
+}
+
+#[test]
+fn synthetic_models_ingest_into_one_shard_per_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocks = [96 * KIB, 32, MIB + 32];
+    let path = dir.path().join("unit.gguf");
+    let model_hash = write_model(&path, "unit", &blocks);
+    assert_eq!(
+        model_hash,
+        blake3::hash(&std::fs::read(&path).unwrap())
+            .to_hex()
+            .to_string()
+    );
+    let store = OmniStore::new(StoreConfig {
+        store_dir: dir.path().join("store"),
+        layers_per_shard: 1,
+        ..StoreConfig::default()
+    })
+    .unwrap();
+    let manifest = store.ingest_model(&path).unwrap();
+    assert_eq!(
+        (
+            manifest.model_name.as_str(),
+            manifest.architecture.as_str(),
+            manifest.model_hash.as_str()
+        ),
+        ("unit", "llama", model_hash.as_str())
+    );
+    assert_eq!(manifest.shards.len(), blocks.len());
+    for (i, (shard, &len)) in manifest.shards.iter().zip(&blocks).enumerate() {
+        let mut want = vec![0u8; len as usize];
+        block_bytes("unit", i).fill(&mut want);
+        assert_eq!(shard.size_bytes, len, "shard {i}");
+        assert!(
+            store.local.get(&shard.cid).unwrap() == want,
+            "shard {i} holds block {i}"
+        );
+    }
+    let block = |name: &str, i: usize| {
+        let mut b = [0u8; 32];
+        block_bytes(name, i).fill(&mut b);
+        b
+    };
+    assert_ne!(block("unit", 0), block("unit", 1));
+    assert_ne!(block("unit", 0), block("other", 0));
+}
+
+#[test]
+fn the_sum_node_wrapper_gives_snip_v2_cli_its_own_store() {
+    let dir = tempfile::tempdir().unwrap();
+    // A stand-in `sum-node`: writes its environment and arguments to the
+    // file its `--output` names.
+    let fake = dir.path().join("fake-sum-node");
+    write_script(
+        &fake,
+        "out=; prev=\nfor a in \"$@\"; do [ \"$prev\" = --output ] && out=$a; prev=$a; done\n\
+         printf '%s\\n' \"$SUM_STORE_DIR\" \"$SUM_CHAIN_ID\" \"$SUM_RPC_URL\" \"$SUM_KEY_FILE\" \
+         \"$@\" > \"$out\"",
+    );
+    let key = dir.path().join("key.hex");
+    let adapter = SnipV2Cli::new(SnipV2CliConfig {
+        binary_path: sum_node_with_store(dir.path(), &fake, "fetcher"),
+        rpc_url: Some("http://127.0.0.1:1".into()),
+        key_file: Some(key.clone()),
+        ..SnipV2CliConfig::default()
+    });
+    let root = public_object_root(b"wrapper");
+    let out = dir.path().join("out");
+    adapter.download_public(&root, &out).unwrap();
+    let got = std::fs::read_to_string(&out).unwrap();
+    let want = [
+        dir.path().join("store-fetcher").display().to_string(),
+        CHAIN_ID.to_string(),
+        "http://127.0.0.1:1".to_string(),
+        key.display().to_string(),
+        "download".to_string(),
+        root.to_hex(),
+        "--output".to_string(),
+        out.display().to_string(),
+    ];
+    assert_eq!(got.lines().collect::<Vec<_>>(), want);
+}
+
+#[test]
+fn the_peak_memory_probe_sees_an_allocation_on_linux() {
+    let n = 8 * MIB;
+    let (_, growth) = peak_rss_growth(|| std::hint::black_box(vec![1u8; n as usize]).len());
+    if cfg!(target_os = "linux") {
+        assert!(growth.unwrap() >= n, "{growth:?}");
+    } else {
+        assert_eq!(growth, None);
+    }
 }
 
 #[test]
