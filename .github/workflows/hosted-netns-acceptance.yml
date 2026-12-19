@@ -1,0 +1,225 @@
+# Hosted netns topology runs of the #150 and #158 acceptance runners.
+#
+# One GitHub-hosted ubuntu VM per job. Each node runs in its own Linux
+# network namespace, joined to the others by veth pairs and a bridge with no
+# uplink (scripts/acceptance/netns-lab.sh); scripts/acceptance/hosted-netns.sh
+# drives the existing runners (result-delivery.sh, routing-controls.sh)
+# across the namespaces.
+#
+# Evidence class: "hosted netns topology". Separate kernel network stacks,
+# real UDP/QUIC and IPv4 multicast, OS shaping with tc netem. NOT separate
+# hosts: one kernel, one clock, a virtual path. The records say so; whether
+# this satisfies an issue's acceptance criteria is the maintainers' decision.
+#
+# Jobs:
+#   build     omni-node and the result-delivery test executable, once
+#   delivery  #150 matrix rows 1-4, each with a --propagation-wait-ms 0
+#             control; three independent sessions (one VM each)
+#   routing   #158 two-host procedure steps 1-4 on one isolated segment
+#
+# Relay and DCUtR are not run here: omni-node has no relay-server option.
+# Their code paths are covered by the in-process tests in
+# crates/omni-net/src/swarm/relay_dcutr.rs (run by ci.yml).
+
+name: Hosted netns acceptance (#150, #158)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "#150: runs per session"
+        default: "20"
+      rows:
+        description: "#150: matrix rows (comma-separated: 1 no shaping, 2 delay, 3 delay+loss, 4 two watchers)"
+        default: "1,2,3,4"
+      delay_ms:
+        description: "#150 rows 2-3: tc netem delay per direction (ms)"
+        default: "150"
+      jitter_ms:
+        description: "#150 rows 2-3: tc netem jitter (+/- ms)"
+        default: "20"
+      loss_levels:
+        description: "#150 row 3: loss per direction (%), comma-separated"
+        default: "1,5"
+      observe_secs:
+        description: "#158: seconds each node watches"
+        default: "30"
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/hosted-netns-acceptance.yml
+      - scripts/acceptance/netns-lab.sh
+      - scripts/acceptance/hosted-netns.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-netns-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build omni-node + result-delivery test executable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (honours rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup show
+
+      - name: Cache cargo registry / git / target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-hosted-netns-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-hosted-netns-
+
+      - name: Build
+        run: |
+          cargo build --locked -p omni-node --bin omni-node
+          bin=$(scripts/acceptance/result-delivery.sh build)
+          mkdir -p dist
+          cp target/debug/omni-node dist/omni-node
+          cp "$bin" dist/watch_network_jobs_exit_delivery
+          git rev-parse HEAD > dist/COMMIT
+          (cd dist && sha256sum omni-node watch_network_jobs_exit_delivery COMMIT | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-netns-bin
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  delivery:
+    name: "#150 rows, session ${{ matrix.session }}"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        session: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      # Executables and records live outside the checkout, which the runners
+      # record as clean or not.
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosted-netns-bin
+          path: ${{ runner.temp }}/dist
+
+      - name: Check the executables
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          chmod +x omni-node watch_network_jobs_exit_delivery
+          sha256sum -c SHA256SUMS
+          test "$(cat COMMIT)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+
+      - name: Probe network namespaces and tc netem
+        id: probe
+        run: |
+          p="$RUNNER_TEMP/records/probe.txt"
+          mkdir -p "$RUNNER_TEMP/records"
+          sudo scripts/acceptance/netns-lab.sh probe | tee "$p"
+          if ! grep -q '^netem: yes' "$p"; then
+            echo "sch_netem is not loadable; trying linux-modules-extra-$(uname -r)" | tee -a "$p"
+            { sudo apt-get update -q && sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"; } 2>&1 | tail -3 | tee -a "$p" || true
+            sudo scripts/acceptance/netns-lab.sh probe | tee -a "$p"
+          fi
+          if grep -q '^netem: yes' "$p"; then
+            echo "netem_flag=" >> "$GITHUB_OUTPUT"
+          else
+            echo "netem_flag=--no-netem" >> "$GITHUB_OUTPUT"
+          fi
+          grep -q '^netns: yes' "$p"
+
+      - name: "#150 matrix rows"
+        env:
+          RUNS: ${{ inputs.runs || '20' }}
+          ROWS: ${{ inputs.rows || '1,2,3,4' }}
+          DELAY: ${{ inputs.delay_ms || '150' }}
+          JITTER: ${{ inputs.jitter_ms || '20' }}
+          LOSS: ${{ inputs.loss_levels || '1,5' }}
+          NETEM_FLAG: ${{ steps.probe.outputs.netem_flag }}
+          SESSION: gha-${{ github.run_id }}-${{ github.run_attempt }}-s${{ matrix.session }}
+        run: |
+          # shellcheck disable=SC2086
+          scripts/acceptance/hosted-netns.sh delivery \
+            --test-bin "$RUNNER_TEMP/dist/watch_network_jobs_exit_delivery" \
+            --out "$RUNNER_TEMP/records/delivery" --session "$SESSION" \
+            --runs "$RUNS" --rows "$ROWS" --delay-ms "$DELAY" --jitter-ms "$JITTER" \
+            --loss-levels "$LOSS" $NETEM_FLAG
+
+      - name: Tear down the lab
+        if: always()
+        run: |
+          sudo scripts/acceptance/netns-lab.sh down || true
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/records" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-netns-delivery-s${{ matrix.session }}
+          path: ${{ runner.temp }}/records/
+          retention-days: 30
+
+  routing:
+    name: "#158 steps 1-4"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # Executables and records live outside the checkout, which the runners
+      # record as clean or not.
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosted-netns-bin
+          path: ${{ runner.temp }}/dist
+
+      - name: Check the executables
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          chmod +x omni-node watch_network_jobs_exit_delivery
+          sha256sum -c SHA256SUMS
+          test "$(cat COMMIT)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+
+      - name: Probe network namespaces
+        run: |
+          mkdir -p "$RUNNER_TEMP/records"
+          sudo scripts/acceptance/netns-lab.sh probe | tee "$RUNNER_TEMP/records/probe.txt"
+          grep -q '^netns: yes' "$RUNNER_TEMP/records/probe.txt"
+
+      - name: "#158 steps 1-4"
+        env:
+          OBSERVE: ${{ inputs.observe_secs || '30' }}
+        run: |
+          scripts/acceptance/hosted-netns.sh routing \
+            --omni-node "$RUNNER_TEMP/dist/omni-node" --out "$RUNNER_TEMP/records/routing" \
+            --observe-secs "$OBSERVE"
+
+      - name: Tear down the lab
+        if: always()
+        run: |
+          sudo scripts/acceptance/netns-lab.sh down || true
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/records" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-netns-routing
+          path: ${{ runner.temp }}/records/
+          retention-days: 30
