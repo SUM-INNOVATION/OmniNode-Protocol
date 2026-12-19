@@ -15,8 +15,10 @@
 #   hosted-netns.sh routing  --omni-node PATH --out DIR [options]  #158 steps 1-4
 #
 # delivery (scripts/acceptance/result-delivery.sh watcher|contributor across namespaces):
-#   --rows LIST          1,2,3,4       1 no shaping; 2 delay; 3 delay + loss, once per
-#                                      --loss-levels value; 4 two watchers, no shaping
+#   --rows LIST          1,2,3,3x,4    1 no shaping; 2 delay; 3 delay + loss, once per
+#                                      --loss-levels value; 3x as 3 at the longer drain
+#                                      (--long-drain-ms), once per --long-drain-loss-levels
+#                                      value; 4 two watchers, no shaping
 #   --runs N             20            runs per session
 #   --propagation-wait-ms N  200       the drain under test; every row also runs
 #                                      --propagation-wait-ms 0 control sessions
@@ -25,6 +27,11 @@
 #   --delay-ms N         150           tc netem delay on every node's egress (one way)
 #   --jitter-ms N        20            tc netem jitter (+/-)
 #   --loss-levels LIST   1,5           row 3 loss percentages, each direction
+#   --long-drain-ms N    1000          row 3x drain (--propagation-wait-ms)
+#   --long-drain-loss-levels LIST 5    row 3x loss percentages
+#   --recorded-limit LIST row3-loss5   rows whose delivery loss is a recorded, measured
+#                                      limit: still FAIL, labelled as such, and named
+#                                      in the summary's OVERALL line
 #   --session LABEL      s1            recorded with every session (e.g. the CI job)
 #   --no-netem                         rows 2 and 3 are SKIPPED (no sch_netem here)
 #
@@ -39,7 +46,11 @@
 # INCONCLUSIVE when no control session lost one (the setup did not show a
 # loss); FAIL otherwise; SKIPPED without netem. A FAIL says whether runs were
 # lost (delivery) or never reached the watcher (a contributor past its
-# deadline: a setup failure, which the runner also counts as FAIL). routing step: PASS, FAIL, or
+# deadline: a setup failure, which the runner also counts as FAIL). RESULT
+# covers every row; the OVERALL line names any recorded-limit row that
+# failed by delivery loss alone instead of hiding it. Every session ends with
+# delivery statistics (delivery-stats.py: sample counts, delivery rate,
+# 95 % Wilson interval, drain and latency figures). routing step: PASS, FAIL, or
 # INCONCLUSIVE (steps 2 and 3 when step 1's positive control did not pass).
 # RESULT=PASS needs every requested row or step to PASS; the exit status is 0
 # only then.
@@ -59,7 +70,8 @@ case "$MODE" in
 esac
 
 TEST_BIN=""; OMNI_NODE=""; OUT=""; PREFIX=omni; RUN_USER=""
-ROWS="1 2 3 4"; RUNS=20; PWAIT=200; DELAY_MS=150; JITTER_MS=20; LOSS_LEVELS="1 5"
+ROWS="1 2 3 3x 4"; RUNS=20; PWAIT=200; DELAY_MS=150; JITTER_MS=20; LOSS_LEVELS="1 5"
+LONG_DRAIN_MS=1000; LONG_LOSS_LEVELS="5"; RECORDED_LIMIT="row3-loss5"
 SESSION=s1; NETEM=1; STEPS="1 2 3 4"; OBSERVE=30; CONTROL_SESSIONS=5
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -82,16 +94,20 @@ while [ $# -gt 0 ]; do
     --steps) STEPS=$(echo "$2" | tr ',' ' ') ;;
     --observe-secs) OBSERVE=$2 ;;
     --control-sessions) CONTROL_SESSIONS=$2 ;;
+    --long-drain-ms) LONG_DRAIN_MS=$2 ;;
+    --long-drain-loss-levels) LONG_LOSS_LEVELS=$(echo "$2" | tr ',' ' ') ;;
+    --recorded-limit) RECORDED_LIMIT=$(echo "$2" | tr ',' ' ') ;;
     *) die "unknown option: $1" ;;
   esac
   shift 2
 done
-for n in "$RUNS" "$PWAIT" "$DELAY_MS" "$JITTER_MS" "$OBSERVE" "$CONTROL_SESSIONS"; do
+for n in "$RUNS" "$PWAIT" "$DELAY_MS" "$JITTER_MS" "$OBSERVE" "$CONTROL_SESSIONS" "$LONG_DRAIN_MS"; do
   case "$n" in ''|*[!0-9]*) die "not a non-negative integer: '$n'" ;; esac
 done
 [ "$CONTROL_SESSIONS" -ge 1 ] || die "--control-sessions must be at least 1"
 case "$SESSION" in ''|*[!A-Za-z0-9._-]*) die "--session: letters, digits, . _ - only" ;; esac
-for x in $LOSS_LEVELS; do case "$x" in *[!0-9.]*) die "--loss-levels: numbers only: '$x'" ;; esac; done
+for x in $LOSS_LEVELS $LONG_LOSS_LEVELS; do case "$x" in *[!0-9.]*) die "loss levels: numbers only: '$x'" ;; esac; done
+for x in $RECORDED_LIMIT; do case "$x" in *[!a-z0-9-]*) die "--recorded-limit: row names only: '$x'" ;; esac; done
 
 [ "$(uname -s)" = Linux ] || die "needs Linux (network namespaces)"
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -158,9 +174,18 @@ $SUDO "$LAB" probe > "$OUT/probe.txt" 2>&1 || true
 
 RESULTS="$OUT/results.tsv"
 : > "$RESULTS"
-record() { # record <name> <verdict> <details>
-  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$RESULTS"
-  printf '%-22s %-12s %s\n' "$1" "$2" "$3"
+record() { # record <name> <verdict> <details> [failure class: delivery|setup|delivery+setup|void]
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:--}" >> "$RESULTS"
+  printf '%-26s %-12s %s\n' "$1" "$2" "$3"
+}
+
+# OVERALL: every row's verdict stands; a recorded-limit row that failed by
+# delivery loss alone is named, not hidden and not counted as a pass.
+overall_line() {
+  local others limit_fails
+  others=$(awk -F'\t' -v lim=" $RECORDED_LIMIT " 'index(lim, " " $1 " ") == 0 {print $2}' "$RESULTS" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}')
+  limit_fails=$(awk -F'\t' -v lim=" $RECORDED_LIMIT " 'index(lim, " " $1 " ") > 0 && $2 == "FAIL" {printf "%s (FAIL: %s) ", $1, ($4 == "delivery" ? "DELIVERY LOSS, recorded measured limit" : $4)}' "$RESULTS")
+  echo "OVERALL: rows other than the recorded limit: ${others:-none}${limit_fails:+; recorded limit: $limit_fails}"
 }
 
 finish() { # finish <evidence class>
@@ -176,10 +201,15 @@ finish() { # finish <evidence class>
     cat "$OUT/run.env"
     echo "evidence_class=$1"
     sed 's/^/probe: /' "$OUT/probe.txt"
-    awk -F'\t' '{printf "%-22s %-12s %s\n", $1, $2, $3}' "$RESULTS"
+    awk -F'\t' '{printf "%-26s %-12s %s\n", $1, $2, $3}' "$RESULTS"
     echo "pass=$passes fail=$fails inconclusive=$inconcl skipped=$skipped"
+    overall_line
     echo "ended_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "RESULT=$verdict ($1)"
+    if [ "$MODE" = delivery ]; then
+      echo "--- delivery statistics (this session) ---"
+      python3 -I "$HERE/delivery-stats.py" --recorded-limit "${RECORDED_LIMIT// /,}" "$OUT" 2>&1 || echo "statistics unavailable"
+    fi
   } > "$OUT/summary.txt"
   cat "$OUT/summary.txt"
   [ "$verdict" = PASS ]
@@ -220,7 +250,7 @@ if [ "$MODE" = delivery ]; then
     ec="$EC_BASE; session $SESSION"
     # The runner derives its per-run deadline from its own emulated link,
     # which is off here; give it the same bound for the OS-shaped delay.
-    local deadline=$(( (10 * (1250 + 200 + 14 * (delay + jitter)) + 999) / 1000 ))
+    local deadline=$(( (10 * (1250 + pwait + 14 * (delay + jitter)) + 999) / 1000 ))
     [ "$deadline" -ge 20 ] || deadline=20
     lab describe > "$d/topology-before.txt" 2>&1 || true
     local port=4709
@@ -274,18 +304,23 @@ if [ "$MODE" = delivery ]; then
   # single 20-run control can miss it. Up to --control-sessions sessions run,
   # each in a fresh lab, stopping at the first with a loss. The requirement
   # itself (at least one lost run) is unchanged.
-  row() {
-    local name=$1 nw=$2 delay=$3 jitter=$4 loss=$5 d="$OUT/$1" main drains k cdir
-    session "$d/drain-$PWAIT" "$PWAIT" "$nw" "$delay" "$jitter" "$loss"
+  row() { # row <name> <watchers> <delay> <jitter> <loss> <drain ms>
+    local name=$1 nw=$2 delay=$3 jitter=$4 loss=$5 pwait=$6 d="$OUT/$1" main drains k cdir class=""
+    session "$d/drain-$pwait" "$pwait" "$nw" "$delay" "$jitter" "$loss"
     main=FAIL; [ "$S_WATCHERS_OK" = 1 ] && [ "$S_CONTRIB_OK" = 1 ] && main=PASS
-    drains=$(grep -h '^drain_outcomes:' "$d/drain-$PWAIT/contributor/summary.txt" 2>/dev/null | sed 's/drain_outcomes: //' || true)
-    local main_detail="drain $PWAIT: $main (seen $S_SEEN/$S_EXPECTED, lost $S_LOST; contributor processes failed $S_PFAIL, past deadline $S_DEADLINE; drains: ${drains:-none})"
+    drains=$(grep -h '^drain_outcomes:' "$d/drain-$pwait/contributor/summary.txt" 2>/dev/null | sed 's/drain_outcomes: //' || true)
+    local main_detail="drain $pwait: $main (seen $S_SEEN/$S_EXPECTED, lost $S_LOST; contributor processes failed $S_PFAIL, past deadline $S_DEADLINE; drains: ${drains:-none})"
     if [ "$main" != PASS ]; then
-      if [ "$S_LOST" -gt 0 ]; then main_detail="$main_detail: DELIVERY LOSS ($S_LOST run(s) lost)"; fi
-      if [ "$S_VOID" = 1 ]; then main_detail="$main_detail: VOID (the machine slept during the session)"; fi
+      if [ "$S_LOST" -gt 0 ]; then main_detail="$main_detail: DELIVERY LOSS ($S_LOST run(s) lost)"; class=delivery; fi
+      if [ "$S_VOID" = 1 ]; then main_detail="$main_detail: VOID (the machine slept during the session)"; class=void; fi
       if [ "$S_SEEN" -lt "$S_EXPECTED" ] || [ "$S_DEADLINE" != 0 ]; then
         main_detail="$main_detail: SETUP FAILURE ($((S_EXPECTED - S_SEEN)) run(s) never reached a watcher; not a delivery loss, still a FAIL)"
+        class=${class:+$class+}setup
       fi
+      [ -n "$class" ] || class=other
+      case " $RECORDED_LIMIT " in
+        *" $name "*) [ "$class" = delivery ] && main_detail="RECORDED MEASURED LIMIT (kept on record by the maintainers' decision of 2026-12-19; the bounded drain is not a delivery guarantee): $main_detail" ;;
+      esac
     fi
     local ctl_lost=0 ctl_runs=0
     k=1
@@ -299,7 +334,7 @@ if [ "$MODE" = delivery ]; then
     local ctrl="control (drain 0): lost $ctl_lost in $k session(s) of $RUNS runs ($ctl_runs runs per watcher)"
     local details="$main_detail; $ctrl; $S_NOTE"
     if [ "$main" != PASS ]; then
-      record "$name" FAIL "$details"
+      record "$name" FAIL "$details" "$class"
     elif [ "$ctl_lost" -lt 1 ]; then
       record "$name" INCONCLUSIVE "$details; no control session lost a run, so this setup did not show it can see a loss"
     else
@@ -310,18 +345,22 @@ if [ "$MODE" = delivery ]; then
 
   for r in $ROWS; do
     case "$r" in
-      1) row row1-no-shaping 1 0 0 0 ;;
-      2) if [ "$NETEM" = 1 ]; then row row2-delay 1 "$DELAY_MS" "$JITTER_MS" 0
+      1) row row1-no-shaping 1 0 0 0 "$PWAIT" ;;
+      2) if [ "$NETEM" = 1 ]; then row row2-delay 1 "$DELAY_MS" "$JITTER_MS" 0 "$PWAIT"
          else record row2-delay SKIPPED "no sch_netem on this machine"; fi ;;
       3) for x in $LOSS_LEVELS; do
-           if [ "$NETEM" = 1 ]; then row "row3-loss$x" 1 "$DELAY_MS" "$JITTER_MS" "$x"
+           if [ "$NETEM" = 1 ]; then row "row3-loss$x" 1 "$DELAY_MS" "$JITTER_MS" "$x" "$PWAIT"
            else record "row3-loss$x" SKIPPED "no sch_netem on this machine"; fi
          done ;;
-      4) row row4-two-watchers 2 0 0 0 ;;
+      3x) for x in $LONG_LOSS_LEVELS; do
+           if [ "$NETEM" = 1 ]; then row "row3-loss$x-drain$LONG_DRAIN_MS" 1 "$DELAY_MS" "$JITTER_MS" "$x" "$LONG_DRAIN_MS"
+           else record "row3-loss$x-drain$LONG_DRAIN_MS" SKIPPED "no sch_netem on this machine"; fi
+         done ;;
+      4) row row4-two-watchers 2 0 0 0 "$PWAIT" ;;
       *) die "unknown row: $r" ;;
     esac
   done
-  finish "$EC_BASE; runs=$RUNS per session; up to $CONTROL_SESSIONS control sessions per row; session $SESSION"
+  finish "$EC_BASE; runs=$RUNS per session; up to $CONTROL_SESSIONS control sessions per row; drains $PWAIT ms (row 3x: $LONG_DRAIN_MS ms); session $SESSION"
   exit $?
 fi
 

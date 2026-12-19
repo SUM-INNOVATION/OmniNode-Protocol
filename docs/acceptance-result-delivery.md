@@ -14,6 +14,20 @@ last broadcast. It is not an acknowledgement from the recipient. If a packet is 
 and QUIC would resend it after the drain ends, the message is lost. The runner saw
 exactly that once on an emulated lossy link (see **Observed results**).
 
+- **Why, in numbers.** QUIC resends a lost packet only after it detects the loss:
+  - either an acknowledgement of a later packet arrives (at least one round trip);
+  - or its probe timeout fires (about the smoothed round trip plus four times its
+    variation, plus the peer's acknowledgement delay).
+- **On a 150 ms ± 20 ms one-way path** (round trip ≈ 300 ms):
+  - both take longer than the 200 ms default drain, so a dropped announcement is
+    lost with about the link's one-way loss rate;
+  - the hosted netns runs measured exactly that, and it is kept on record as a
+    measured limit (see **Hosted netns results**).
+- **A longer drain** (`--propagation-wait-ms 1000`, above the probe timeout on that
+  path) gives QUIC time to resend once before the node exits. It shortens the
+  window for a loss. It is still not an acknowledgement and does not guarantee
+  delivery.
+
 **Scope: test tooling only.** This runner adds:
 - test roles in `crates/omni-contributor/tests/watch_network_jobs_exit_delivery.rs`;
 - `scripts/acceptance/result-delivery.sh`;
@@ -97,7 +111,7 @@ compiled in.
 | `--proxy-listen` | `OMNI_DELIVERY_PROXY_LISTEN` | 127.0.0.1:0 | The proxy's own UDP address |
 | `--proxy-upstream` | `OMNI_DELIVERY_PROXY_UPSTREAM` | none | Proxy mode: the watcher's `host:port` |
 | `--receipt-timeout-ms` | `OMNI_DELIVERY_RECEIPT_TIMEOUT_MS` | 10000 | How long after a contributor disconnects its announcement may still arrive |
-| `--run-deadline-secs` | `OMNI_DELIVERY_RUN_DEADLINE_SECS` | derived (see Deadlines) | Bound on one contributor process; also its connect and handshake bound, and how long a run may go without receipt or disconnect |
+| `--run-deadline-secs` | `OMNI_DELIVERY_RUN_DEADLINE_SECS` | derived (see Deadlines) | Bound on one contributor process (its connect and handshake bounds derive from it), and how long a run may go without receipt or disconnect |
 | `--start-grace-secs` | `OMNI_DELIVERY_START_GRACE_SECS` | 600 | Watcher mode: how long to wait for the first contributor |
 | `--evidence-class` | `OMNI_DELIVERY_EVIDENCE_CLASS` | see below | Recorded with the result |
 | `--link-note` | `OMNI_DELIVERY_LINK_NOTE` | empty | Free text: the real path, the OS shaping applied, the measured RTT |
@@ -121,6 +135,11 @@ per run on loopback, and 3.6 s per run through a 150 ms + 0..20 ms emulated link
 
 - **Expected run time:** `250 ms + --settle-ms + --propagation-wait-ms + 14 × (--link-delay-ms + --link-jitter-ms)`.
 - **Per contributor process:** `max(20 s, 10 × expected)`, unless `--run-deadline-secs` is given.
+- **Contributor connect and handshake:** each phase gets
+  `(run deadline − --settle-ms − --propagation-wait-ms − 5 s) / 2`, at least 5 s.
+  Both phases therefore end before the process deadline, and a run that stalls
+  fails with a message naming its phase: "not connected to every watcher" or
+  "not every watcher acked a probe".
 - **Watcher and proxy:** `runs × run deadline + 60 s`. Watcher mode adds `--start-grace-secs`.
 - **Watcher idle bound:** twice the run deadline without a probe (watcher mode: at least `--start-grace-secs`).
 
@@ -228,6 +247,45 @@ The next session of the same scenario, at `44cd7487`, delivered 20 of 20. One lo
 20 runs, then none in the next 20, says the loss is intermittent. It does not say the
 link is safe.
 
+## Hosted netns results
+
+These rows are evidence class **hosted netns topology** (see **On a netns
+topology**): GitHub-hosted runners, one Linux VM per session, not separate hosts.
+
+- **Run:** 50450264380 at `00061365eedc7336adac1078b12f2bc5cc3f55f4`.
+- **Sessions:** three, on three VMs, 20 runs per watcher each, pooled.
+- **Delivery rate:** delivered runs over runs that reached the watcher, with a 95 %
+  Wilson interval.
+- **Latency:** from the contributor's loop return to the watcher's receipt, on the
+  VM's single clock.
+
+| Row | `--propagation-wait-ms` | Runs (expected / reached) | Delivered | Delivery rate (95 % Wilson) | Latency median / max |
+|---|---|---|---|---|---|
+| 1 no shaping | 200 | 60 / 60 | 60 | 100 % (94.0–100 %) | 22.5 / 33 ms |
+| 2 delay 150 ± 20 ms | 200 | 60 / 60 | 60 | 100 % (94.0–100 %) | 176.5 / 195 ms |
+| 3 delay, 1 % loss | 200 | 60 / 60 | 60 | 100 % (94.0–100 %) | 171.5 / 197 ms |
+| 3 delay, **5 % loss** | 200 | 60 / 59 | 56 | **94.9 % (86.1–98.3 %)** | 173.5 / 198 ms |
+| 4 two watchers | 200 | 120 / 120 | 120 | 100 % (96.9–100 %) | 23 / 33 ms |
+
+Notes on the 5 % row:
+
+- **Recorded measured limit.** Three runs were lost, and each loss had a settled
+  drain of 200 ms with the recipient connected. This is the limit described at
+  the top. The maintainers keep it on record as a measured limit (decision of
+  2026-12-19). The row's verdict stays FAIL, classified as a delivery loss.
+- **A setup failure, not a delivery loss.** One more run never reached the
+  watcher: its contributor overran its deadline. Under the runner's rules it is
+  still a FAIL. Its cause is not yet diagnosed.
+- **No resend arrived in time.** No delivered announcement took longer than
+  198 ms, so none needed a resend.
+- **The controls.** The drain-0 controls lost 6/60 (row 1), 1/60 (row 2), 2/60
+  (row 3 at 1 %), 1/60 (row 3 at 5 %) and 23/120 (row 4).
+
+A row 3 variant at `--propagation-wait-ms 1000`, under the same conditions, was
+added after this run. Its results are measurements from the hosted runs' records
+(`hosted-netns.sh` and the workflow's pooled statistics). They are not a
+guarantee of remote delivery.
+
 **Outstanding.** External acceptance is NOT done. It includes repeating the lossy
 scenarios on the two-host setup over several sessions, not one.
 
@@ -326,6 +384,9 @@ plus one `--propagation-wait-ms 0` control each:
   - row 2: `tc netem delay 150ms 20ms` on every node's egress, so each direction
     is delayed;
   - row 3: as row 2 with `loss 1%`, then again with `loss 5%`, each direction;
+  - row 3 at the longer drain (`3x`): as row 3 at 5 % loss with
+    `--propagation-wait-ms 1000` (`row3-loss5-drain1000`). Delay, loss, runs,
+    sessions and controls are the same as at 200 ms;
   - row 4: two watchers.
 - **Controls and verdicts:**
   - every row runs `--propagation-wait-ms 0` control sessions, each in a fresh lab:
@@ -336,7 +397,19 @@ plus one `--propagation-wait-ms 0` control each:
     one run;
   - if no control session loses a run, the row is INCONCLUSIVE;
   - a FAIL says whether runs were lost (a delivery loss) or never reached the
-    watcher (a contributor past its deadline: a setup failure, still a FAIL).
+    watcher (a contributor past its deadline: a setup failure, still a FAIL);
+  - row 3 at 5 % loss and 200 ms is the recorded measured limit
+    (`--recorded-limit`). When it fails by delivery loss alone, its verdict stays
+    FAIL and is labelled as such;
+  - the session's `OVERALL` line names the recorded-limit row next to the other
+    rows' verdicts, and `RESULT` still covers every row.
+- **Statistics:** every session's summary ends with `delivery-stats.py`'s table,
+  per row, for the drain sessions and the controls separately:
+  - runs expected and reached, delivered, lost, setup failures;
+  - the delivery rate with its 95 % Wilson interval;
+  - the drain's `waited_ms`, the probe round trip and the publish-to-receipt time
+    (median and maximum);
+  - the workflow's `delivery-stats` job pools the three sessions the same way.
 - **Records:** the `tc -s qdisc` counters before and after each session (netem's
   drop counts included), a ping between the namespaces, and each session's runner
   records.
