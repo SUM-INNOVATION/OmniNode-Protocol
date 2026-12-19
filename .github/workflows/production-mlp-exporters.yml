@@ -3,27 +3,37 @@
 #
 # The main workspace CI (`ci.yml`) never builds or runs these: the root
 # `Cargo.toml` sets `exclude = ["tools"]`, and no framework runtime (RUMUS,
-# PyTorch, TensorFlow, NumPy) may enter the workspace build graph. The
-# pure-Rust `cross_framework_corpus` test that `ci.yml` runs proves the five
-# committed corpora agree with the canonical evaluator; it cannot prove a
-# framework runtime reproduces them. These jobs do: each one installs its
-# exporter's pinned requirements, runs the spec's five-stage
-# `canonical_evaluation` and every `corpus.json` entry through the real
-# framework, fails on any drift, and compares the result with the committed
-# per-framework corpus field-for-field (label, input, output, input_hash,
-# output_hash), as the reference exporters' `corpus-verify` modes do.
+# PyTorch, TensorFlow, NumPy) may enter the workspace build graph. This
+# workflow runs each exporter against its real runtime and checks three
+# things:
 #
-# RUMUS: the committed `rumus_corpus.json` is RUMUS output, so its job also
-# requires the file to be byte-identical to what `corpus-regen` writes.
+#   1. Runtime output. `rumus-export` and `python-export` run each
+#      exporter's `corpus-regen` into $RUNNER_TEMP with exactly pinned
+#      runtimes (RUMUS from the exporter's Cargo.lock; Python 3.12.12 and
+#      the `==` pins in each requirements.txt on ubuntu-24.04). The
+#      exporter itself fails unless the runtime reproduces the spec's
+#      five-stage `canonical_evaluation` and every `corpus.json` entry. Each
+#      job uploads what the runtime wrote as `production-mlp-<framework>-corpus`
+#      (plus `pip freeze` for the Python runtimes).
+#   2. Bit-for-bit equality with the canonical evaluator. `canonical-equality`
+#      puts the four runtime-generated corpora in place of the committed ones
+#      (in the CI workspace only) and runs the pure-Rust
+#      `cross_framework_corpus` test: every output, including the seeded
+#      input set, must equal `canonical_evaluate` exactly, and each file's
+#      provenance must name its runtime.
+#   3. Fixture provenance. `committed-fixtures` requires each committed
+#      framework corpus to be byte-identical to what its runtime wrote in
+#      this run, so a committed fixture passes only if that pinned runtime
+#      produced it (its provenance block records the versions, platform,
+#      regen command, seed and hashes).
 #
-# PyTorch / TensorFlow / Caffe: each job first runs `corpus-regen` into
-# $RUNNER_TEMP (which itself fails unless the runtime reproduces every
-# `corpus.json` entry) and uploads that file as an artifact, so a committed
-# canonical-evaluator placeholder can be replaced with bytes a real runtime
-# produced. Caffe's Python bindings are not installable from PyPI or the
-# Ubuntu archives, so its job exercises the exporter's auditable pure-NumPy
-# fallback (generation_mode = PureNumpyCompatibility), exactly as
-# `tools/caffe_export/` does.
+# Until the runtime-generated PyTorch / TensorFlow / Caffe corpora are
+# committed, `committed-fixtures` fails and names the artifact to commit;
+# jobs 1 and 2 still run in full.
+#
+# Caffe's Python bindings are not installable from PyPI, so the Caffe leg
+# runs the exporter's auditable pure-NumPy fallback
+# (generation_mode = PureNumpyCompatibility), as `tools/caffe_export/` does.
 name: production-MLP exporters (excluded tools)
 
 on:
@@ -31,27 +41,36 @@ on:
     branches: [main]
     paths:
       - 'tools/halo2_production_mlp_*_export/**'
+      - 'crates/omni-proofs-halo2-production-mlp/src/**'
       - 'crates/omni-proofs-halo2-production-mlp/assets/**'
       - 'crates/omni-proofs-halo2-production-mlp/tests/fixtures/**'
+      - 'crates/omni-proofs-halo2-production-mlp/tests/cross_framework_corpus.rs'
       - '.github/workflows/production-mlp-exporters.yml'
   pull_request:
     branches: [main]
     paths:
       - 'tools/halo2_production_mlp_*_export/**'
+      - 'crates/omni-proofs-halo2-production-mlp/src/**'
       - 'crates/omni-proofs-halo2-production-mlp/assets/**'
       - 'crates/omni-proofs-halo2-production-mlp/tests/fixtures/**'
+      - 'crates/omni-proofs-halo2-production-mlp/tests/cross_framework_corpus.rs'
       - '.github/workflows/production-mlp-exporters.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   PYTHONUNBUFFERED: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  FIXTURES: crates/omni-proofs-halo2-production-mlp/tests/fixtures
 
 jobs:
   rumus-export:
-    name: production-MLP RUMUS exporter — corpus-verify (byte-identical)
-    runs-on: ubuntu-latest
+    name: production-MLP RUMUS exporter — runtime corpus
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -81,8 +100,19 @@ jobs:
           fi
           echo "OK: exporter and rumus are outside the workspace build graph"
 
-      - name: corpus-verify (locked; rumus =0.4.0)
-        run: cargo run --locked --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-verify
+      - name: corpus-regen into $RUNNER_TEMP (locked; rumus =0.4.0)
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-corpus"
+          cargo run --locked --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- \
+            corpus-regen --corpus-out "$RUNNER_TEMP/runtime-corpus/rumus_corpus.json"
+          sha256sum "$RUNNER_TEMP/runtime-corpus/rumus_corpus.json"
+
+      - name: Upload the runtime-generated corpus
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-mlp-rumus-corpus
+          path: ${{ runner.temp }}/runtime-corpus/
+          if-no-files-found: error
 
       - name: Assert the checkout is CLEAN after building/running
         run: |
@@ -90,16 +120,16 @@ jobs:
           test -z "$(git status --porcelain)"
 
   python-export:
-    name: production-MLP ${{ matrix.framework }} exporter — corpus-regen + corpus-verify
-    runs-on: ubuntu-latest
+    name: production-MLP ${{ matrix.framework }} exporter — runtime corpus
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
           # CPU wheel: the contract is integer-only; the default Linux wheel
           # would pull several GB of CUDA libraries for nothing. The CPU
-          # build's `+cpu` local version sorts above the PyPI build, so pip
-          # selects it within the same `torch>=2.0,<3.0` pin.
+          # build (2.15.0+cpu) satisfies `torch==2.15.0` and its local
+          # version sorts above the PyPI build, so pip selects it.
           - framework: pytorch
             pip_extra_args: --extra-index-url https://download.pytorch.org/whl/cpu
           - framework: tensorflow
@@ -107,38 +137,111 @@ jobs:
           - framework: caffe
             pip_extra_args: ""
     env:
+      FRAMEWORK: ${{ matrix.framework }}
       TOOL_DIR: tools/halo2_production_mlp_${{ matrix.framework }}_export
       SCRIPT: tools/halo2_production_mlp_${{ matrix.framework }}_export/halo2_production_mlp_${{ matrix.framework }}_export.py
       CORPUS_FILE: ${{ matrix.framework }}_corpus.json
     steps:
       - uses: actions/checkout@v4
 
+      # Exact: the corpus records python_version, and the committed file
+      # must be byte-identical to what this runtime writes.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.12.12"
 
-      - name: Install the exporter's pinned requirements
-        run: python3 -m pip install -r "$TOOL_DIR/requirements.txt" ${{ matrix.pip_extra_args }}
+      - name: Install the exporter's exactly pinned requirements
+        run: python3 -m pip install --no-cache-dir -r "$TOOL_DIR/requirements.txt" ${{ matrix.pip_extra_args }}
 
-      - name: Show the installed runtime
+      - name: Record the installed runtime
         run: |
+          mkdir -p "$RUNNER_TEMP/runtime-corpus"
           python3 --version
-          python3 -m pip freeze
+          python3 -m pip freeze | tee "$RUNNER_TEMP/runtime-corpus/$FRAMEWORK-pip-freeze.txt"
 
       - name: corpus-regen into $RUNNER_TEMP (fails unless the runtime reproduces corpus.json)
-        run: python3 "$SCRIPT" corpus-regen --corpus-out "$RUNNER_TEMP/$CORPUS_FILE"
+        run: |
+          python3 "$SCRIPT" corpus-regen --corpus-out "$RUNNER_TEMP/runtime-corpus/$CORPUS_FILE"
+          sha256sum "$RUNNER_TEMP/runtime-corpus/$CORPUS_FILE"
 
-      - name: Upload the runtime-generated corpus
+      - name: Upload the runtime-generated corpus and pip freeze
         uses: actions/upload-artifact@v4
         with:
           name: production-mlp-${{ matrix.framework }}-corpus
-          path: ${{ runner.temp }}/${{ env.CORPUS_FILE }}
+          path: ${{ runner.temp }}/runtime-corpus/
           if-no-files-found: error
-
-      - name: corpus-verify against the committed corpus
-        run: python3 "$SCRIPT" corpus-verify
 
       - name: Assert the checkout is CLEAN after running
         run: |
           git status --porcelain
           test -z "$(git status --porcelain)"
+
+  canonical-equality:
+    name: runtime corpora equal canonical_evaluate bit for bit (cross_framework_corpus)
+    needs: [rumus-export, python-export]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (honours rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup show
+
+      - name: Cache cargo registry / git / target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-prodmlp-canonical-equality-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-prodmlp-canonical-equality-
+
+      - name: Download the four runtime-generated corpora
+        uses: actions/download-artifact@v4
+        with:
+          pattern: production-mlp-*-corpus
+          path: ${{ runner.temp }}/runtime-corpus
+          merge-multiple: true
+
+      - name: Put the runtime-generated corpora in place (this workspace only)
+        run: |
+          for fw in rumus pytorch tensorflow caffe; do
+            cp "$RUNNER_TEMP/runtime-corpus/${fw}_corpus.json" "$FIXTURES/${fw}_corpus.json"
+          done
+          sha256sum "$FIXTURES"/*_corpus.json
+
+      - name: cross_framework_corpus on the runtime-generated corpora
+        run: cargo test --locked -p omni-proofs-halo2-production-mlp --test cross_framework_corpus
+
+  committed-fixtures:
+    name: committed framework corpora are byte-identical to the runtime output
+    needs: [rumus-export, python-export]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the four runtime-generated corpora
+        uses: actions/download-artifact@v4
+        with:
+          pattern: production-mlp-*-corpus
+          path: ${{ runner.temp }}/runtime-corpus
+          merge-multiple: true
+
+      - name: Compare each committed corpus with what its runtime wrote
+        run: |
+          status=0
+          for fw in rumus pytorch tensorflow caffe; do
+            f="${fw}_corpus.json"
+            committed="$FIXTURES/$f"
+            generated="$RUNNER_TEMP/runtime-corpus/$f"
+            echo "$f: runtime output sha256 $(sha256sum < "$generated" | cut -d' ' -f1)"
+            if cmp -s "$committed" "$generated"; then
+              echo "OK: $f is byte-identical to the $fw runtime's corpus-regen output"
+            else
+              echo "::error file=$committed::$f is not byte-identical to the $fw runtime's corpus-regen output. Commit $f from this run's production-mlp-$fw-corpus artifact."
+              git --no-pager diff --no-index --stat -- "$committed" "$generated" || true
+              status=1
+            fi
+          done
+          exit "$status"
