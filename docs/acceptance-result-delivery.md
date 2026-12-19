@@ -328,10 +328,15 @@ plus one `--propagation-wait-ms 0` control each:
   - row 3: as row 2 with `loss 1%`, then again with `loss 5%`, each direction;
   - row 4: two watchers.
 - **Controls and verdicts:**
-  - every row runs a `--propagation-wait-ms 0` control session in a fresh lab;
+  - every row runs `--propagation-wait-ms 0` control sessions, each in a fresh lab:
+    up to five sessions of 20 runs, stopping at the first that loses a run. On
+    GitHub-hosted runners the pre-#152 exit lost between 0 of 20 and 21 of 40 runs
+    per session, so a single session can miss the loss;
   - a row PASSES only if its drain session passes and its control lost at least
     one run;
-  - a control that loses nothing makes the row INCONCLUSIVE.
+  - if no control session loses a run, the row is INCONCLUSIVE;
+  - a FAIL says whether runs were lost (a delivery loss) or never reached the
+    watcher (a contributor past its deadline: a setup failure, still a FAIL).
 - **Records:** the `tc -s qdisc` counters before and after each session (netem's
   drop counts included), a ping between the namespaces, and each session's runner
   records.

@@ -18,8 +18,10 @@
 #   --rows LIST          1,2,3,4       1 no shaping; 2 delay; 3 delay + loss, once per
 #                                      --loss-levels value; 4 two watchers, no shaping
 #   --runs N             20            runs per session
-#   --propagation-wait-ms N  200       the drain under test; every row also runs a
-#                                      --propagation-wait-ms 0 control session
+#   --propagation-wait-ms N  200       the drain under test; every row also runs
+#                                      --propagation-wait-ms 0 control sessions
+#   --control-sessions N 5             at most N control sessions of --runs runs per
+#                                      row, stopping at the first that loses a run
 #   --delay-ms N         150           tc netem delay on every node's egress (one way)
 #   --jitter-ms N        20            tc netem jitter (+/-)
 #   --loss-levels LIST   1,5           row 3 loss percentages, each direction
@@ -34,8 +36,10 @@
 #
 # Verdicts. delivery row: PASS when the drain session passes at every watcher
 # (and on the contributor side) AND its drain-0 control lost at least one run;
-# INCONCLUSIVE when the control lost none (the setup cannot show a loss);
-# FAIL otherwise; SKIPPED without netem. routing step: PASS, FAIL, or
+# INCONCLUSIVE when no control session lost one (the setup did not show a
+# loss); FAIL otherwise; SKIPPED without netem. A FAIL says whether runs were
+# lost (delivery) or never reached the watcher (a contributor past its
+# deadline: a setup failure, which the runner also counts as FAIL). routing step: PASS, FAIL, or
 # INCONCLUSIVE (steps 2 and 3 when step 1's positive control did not pass).
 # RESULT=PASS needs every requested row or step to PASS; the exit status is 0
 # only then.
@@ -56,7 +60,7 @@ esac
 
 TEST_BIN=""; OMNI_NODE=""; OUT=""; PREFIX=omni; RUN_USER=""
 ROWS="1 2 3 4"; RUNS=20; PWAIT=200; DELAY_MS=150; JITTER_MS=20; LOSS_LEVELS="1 5"
-SESSION=s1; NETEM=1; STEPS="1 2 3 4"; OBSERVE=30
+SESSION=s1; NETEM=1; STEPS="1 2 3 4"; OBSERVE=30; CONTROL_SESSIONS=5
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-netem) NETEM=0; shift; continue ;;
@@ -77,13 +81,15 @@ while [ $# -gt 0 ]; do
     --session) SESSION=$2 ;;
     --steps) STEPS=$(echo "$2" | tr ',' ' ') ;;
     --observe-secs) OBSERVE=$2 ;;
+    --control-sessions) CONTROL_SESSIONS=$2 ;;
     *) die "unknown option: $1" ;;
   esac
   shift 2
 done
-for n in "$RUNS" "$PWAIT" "$DELAY_MS" "$JITTER_MS" "$OBSERVE"; do
+for n in "$RUNS" "$PWAIT" "$DELAY_MS" "$JITTER_MS" "$OBSERVE" "$CONTROL_SESSIONS"; do
   case "$n" in ''|*[!0-9]*) die "not a non-negative integer: '$n'" ;; esac
 done
+[ "$CONTROL_SESSIONS" -ge 1 ] || die "--control-sessions must be at least 1"
 case "$SESSION" in ''|*[!A-Za-z0-9._-]*) die "--session: letters, digits, . _ - only" ;; esac
 for x in $LOSS_LEVELS; do case "$x" in *[!0-9.]*) die "--loss-levels: numbers only: '$x'" ;; esac; done
 
@@ -189,7 +195,9 @@ if [ "$MODE" = delivery ]; then
 
   # session <dir> <pwait> <watchers: 1|2> <delay> <jitter> <loss>
   # One runner session across namespaces a (contributor) and b[, b2] (watchers).
-  # Sets S_WATCHERS_OK, S_CONTRIB_OK, S_LOST, S_NOTE.
+  # Sets S_WATCHERS_OK, S_CONTRIB_OK, S_LOST, S_SEEN and S_EXPECTED (summed
+  # over watchers), S_PFAIL and S_DEADLINE (contributor processes failed, and
+  # of those past their deadline), S_NOTE.
   session() {
     local d=$1 pwait=$2 nw=$3 delay=$4 jitter=$5 loss=$6 nodes="a,b" w ipa note ec
     [ "$nw" = 2 ] && nodes="a,b,b2"
@@ -236,7 +244,7 @@ if [ "$MODE" = delivery ]; then
          --out "$d/contributor" > "$d/contributor.out" 2>&1; then
       S_CONTRIB_OK=1
     fi
-    S_WATCHERS_OK=1; S_LOST=0
+    S_WATCHERS_OK=1; S_LOST=0; S_SEEN=0; S_EXPECTED=0
     for p in $pids; do
       # The watcher's own deadline bounds it; this only stops a stuck one.
       wait_bounded "$p" $(( RUNS * 60 + 300 )) || S_WATCHERS_OK=0
@@ -246,27 +254,54 @@ if [ "$MODE" = delivery ]; then
       local l
       l=$(grep -ho 'delivery-runner verdict=[A-Z]* delivered=[0-9]*/[0-9]* lost=[0-9]*' "$d/watcher-$w/watcher.log" 2>/dev/null | tail -1 | sed 's/.*lost=//' || true)
       S_LOST=$(( S_LOST + ${l:-0} ))
+      l=$(grep -ho 'delivery-runner verdict=.* runs_seen=[0-9]*' "$d/watcher-$w/watcher.log" 2>/dev/null | tail -1 | sed 's/.*runs_seen=//' || true)
+      S_SEEN=$(( S_SEEN + ${l:-0} )); S_EXPECTED=$(( S_EXPECTED + RUNS ))
     done
+    S_PFAIL=$(sed -n 's/.*processes_failed=\([0-9]*\).*/\1/p' "$d/contributor/summary.txt" 2>/dev/null | tail -1 || true)
+    S_DEADLINE=$(sed -n 's/.*deadline_exceeded=\([0-9]*\).*/\1/p' "$d/contributor/summary.txt" 2>/dev/null | tail -1 || true)
+    S_PFAIL=${S_PFAIL:-unknown}; S_DEADLINE=${S_DEADLINE:-unknown}
+    S_VOID=0
+    grep -qs '^RESULT=VOID' "$d"/watcher-*/summary.txt "$d/contributor/summary.txt" && S_VOID=1
     lab describe > "$d/topology-after.txt" 2>&1 || true
     lab down >/dev/null 2>&1 || true
     S_NOTE=$note
   }
 
-  # row <name> <watchers> <delay> <jitter> <loss>: the drain session and its drain-0 control
+  # row <name> <watchers> <delay> <jitter> <loss>: the drain session and its drain-0 control.
+  # The control must lose at least one run to show this setup can see a loss.
+  # How often the pre-#152 exit loses a run depends on the machine's timing
+  # (on GitHub-hosted runners: from 0 of 20 to 21 of 40 per session), so a
+  # single 20-run control can miss it. Up to --control-sessions sessions run,
+  # each in a fresh lab, stopping at the first with a loss. The requirement
+  # itself (at least one lost run) is unchanged.
   row() {
-    local name=$1 nw=$2 delay=$3 jitter=$4 loss=$5 d="$OUT/$1" main ctrl drains ctl_lost
+    local name=$1 nw=$2 delay=$3 jitter=$4 loss=$5 d="$OUT/$1" main drains k cdir
     session "$d/drain-$PWAIT" "$PWAIT" "$nw" "$delay" "$jitter" "$loss"
     main=FAIL; [ "$S_WATCHERS_OK" = 1 ] && [ "$S_CONTRIB_OK" = 1 ] && main=PASS
     drains=$(grep -h '^drain_outcomes:' "$d/drain-$PWAIT/contributor/summary.txt" 2>/dev/null | sed 's/drain_outcomes: //' || true)
-    local main_lost=$S_LOST
-    session "$d/control-0" 0 "$nw" "$delay" "$jitter" "$loss"
-    ctl_lost=$S_LOST
-    ctrl="control lost $ctl_lost run(s)"
-    local details="drain $PWAIT: $main (lost $main_lost; drains: ${drains:-none}); $ctrl; $S_NOTE"
+    local main_detail="drain $PWAIT: $main (seen $S_SEEN/$S_EXPECTED, lost $S_LOST; contributor processes failed $S_PFAIL, past deadline $S_DEADLINE; drains: ${drains:-none})"
+    if [ "$main" != PASS ]; then
+      if [ "$S_LOST" -gt 0 ]; then main_detail="$main_detail: DELIVERY LOSS ($S_LOST run(s) lost)"; fi
+      if [ "$S_VOID" = 1 ]; then main_detail="$main_detail: VOID (the machine slept during the session)"; fi
+      if [ "$S_SEEN" -lt "$S_EXPECTED" ] || [ "$S_DEADLINE" != 0 ]; then
+        main_detail="$main_detail: SETUP FAILURE ($((S_EXPECTED - S_SEEN)) run(s) never reached a watcher; not a delivery loss, still a FAIL)"
+      fi
+    fi
+    local ctl_lost=0 ctl_runs=0
+    k=1
+    while :; do
+      cdir="$d/control-0"; [ "$k" -gt 1 ] && cdir="$d/control-0-$k"
+      session "$cdir" 0 "$nw" "$delay" "$jitter" "$loss"
+      ctl_lost=$((ctl_lost + S_LOST)); ctl_runs=$((ctl_runs + RUNS))
+      [ "$S_LOST" -lt 1 ] && [ "$k" -lt "$CONTROL_SESSIONS" ] || break
+      k=$((k + 1))
+    done
+    local ctrl="control (drain 0): lost $ctl_lost in $k session(s) of $RUNS runs ($ctl_runs runs per watcher)"
+    local details="$main_detail; $ctrl; $S_NOTE"
     if [ "$main" != PASS ]; then
       record "$name" FAIL "$details"
     elif [ "$ctl_lost" -lt 1 ]; then
-      record "$name" INCONCLUSIVE "$details; the drain-0 control lost nothing, so this setup cannot show a loss"
+      record "$name" INCONCLUSIVE "$details; no control session lost a run, so this setup did not show it can see a loss"
     else
       case "$drains" in *recipients_gone*) details="$details; INVESTIGATE recipients_gone" ;; esac
       record "$name" PASS "$details"
@@ -286,7 +321,7 @@ if [ "$MODE" = delivery ]; then
       *) die "unknown row: $r" ;;
     esac
   done
-  finish "$EC_BASE; runs=$RUNS per session; session $SESSION"
+  finish "$EC_BASE; runs=$RUNS per session; up to $CONTROL_SESSIONS control sessions per row; session $SESSION"
   exit $?
 fi
 
