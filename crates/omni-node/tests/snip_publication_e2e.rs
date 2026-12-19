@@ -69,8 +69,9 @@
 //!    one progress surface (the exact event sequence), the manifests in request
 //!    order, every shard in the store hashing to its published BLAKE3; on
 //!    Linux, the process's peak resident memory grows by less than half the
-//!    largest shard (8 MiB), after a positive control showing that the probe
-//!    sees at least three quarters of a shard-sized allocation;
+//!    largest shard (8 MiB). A positive control then runs in the state the
+//!    fetch left, and shows that the probe sees at least three quarters of a
+//!    fresh shard-sized allocation there;
 //! 2. the chain RPC lost after the first model: one `SetFetchError` naming
 //!    the failing model and the completed one; the completed model's shards
 //!    stay, nothing of the others is in the store; the retry skips the
@@ -1907,25 +1908,28 @@ fn fetch_set_fetches_a_model_set_from_real_snip_archives_and_verifies_every_shar
     let set = [&gamma, &alpha, &beta];
     let hashes: Vec<&str> = set.iter().map(|m| m.hash()).collect();
 
-    // Positive control first: the probe must see most of a shard-sized
-    // allocation, well over the bound the fetch is held to (see
-    // `control_minimum`).
+    // Memory (Linux): the fetch is measured first, and the positive control
+    // then runs in the state the fetch left.
+    //
+    // `growth` resets the high-water mark to the current resident size, so
+    // only newly resident pages count: a buffer the allocator serves from
+    // freed memory it kept resident would not raise the mark. Hence the
+    // order. A shard buffer the fetch allocated and freed would be left in
+    // such a pool, and a pool large enough to hide one during the fetch would
+    // still be there afterwards. If a fresh shard-sized allocation, made in
+    // that state, still raises the mark by `control_minimum`, no such pool
+    // existed and the fetch's growth is a true measure. A control run before
+    // the fetch would change what the fetch is measured against: once a large
+    // block is freed, glibc serves later large allocations from its heap and
+    // keeps them resident.
     let bound = memory_bound(largest);
     let probe = PeakProbe::this_process();
-    let control = probe.as_ref().map(|probe| {
-        let seen = probe.control(largest).unwrap_or_else(|e| panic!("{e}"));
-        eprintln!(
-            "[e2e #132] 1. positive control: a {largest}-byte allocation raised the peak \
-             resident memory by {seen} bytes (minimum {}, above the bound {bound})",
-            control_minimum(largest)
-        );
-        seen
-    });
     let fetch = || fetch_models(&store, &fetcher, &registry, &manifests, &hashes, |_| {});
-    let ((result, steps), growth) = match &probe {
+    let ((result, steps), memory) = match &probe {
         Some(probe) => {
-            let (out, grown) = probe.growth(fetch);
-            (out, Some(grown))
+            let (out, growth) = probe.growth(fetch);
+            let control = probe.control(largest);
+            (out, Some((growth, control)))
         }
         None => (fetch(), None),
     };
@@ -1949,19 +1953,26 @@ fn fetch_set_fetches_a_model_set_from_real_snip_archives_and_verifies_every_shar
         steps.len(),
         set.iter().map(|m| m.shards.len()).sum::<usize>()
     );
-    match (control, growth) {
-        (Some(control), Some(growth)) => {
+    match memory {
+        Some((growth, control)) => {
+            let seen = control.unwrap_or_else(|e| {
+                panic!("{e} (after fetch_set, which raised the peak by {growth} bytes)")
+            });
             assert!(
                 growth < bound,
                 "fetching a set with a {largest}-byte shard raised the peak resident memory \
-                 by {growth} bytes (bound {bound})"
+                 by {growth} bytes (bound {bound}; positive control after the fetch +{seen})"
             );
             eprintln!(
                 "[e2e #132] 1. streaming: largest shard {largest} bytes; peak resident memory \
-                 +{growth} bytes during fetch_set (bound {bound}; positive control +{control})"
+                 +{growth} bytes during fetch_set (bound {bound}); positive control (after \
+                 fetch): +{seen} bytes for a {largest}-byte allocation (minimum {})",
+                control_minimum(largest)
             );
         }
-        _ => eprintln!("[e2e #132] 1. streaming: peak resident memory not measured (Linux only)"),
+        None => {
+            eprintln!("[e2e #132] 1. streaming: peak resident memory not measured (Linux only)")
+        }
     }
 
     // ── 2. Partial failure: the chain RPC lost after the first model ─────
@@ -2270,9 +2281,11 @@ fn a_broken_peak_memory_probe_fails_the_positive_control() {
         peak: Box::new(|| 64 * MIB),
     };
     assert!(constant.control(shard).is_err());
-    // One that sees less than three quarters of the allocation fails, at the
-    // bound or just under the minimum; the minimum itself, and what a hosted
-    // runner saw for 8 MiB (18 pages short), pass.
+    // One that sees less than three quarters of the allocation fails: nothing
+    // (as when the allocator serves the control from a resident pool that a
+    // buffering fetch left behind), the bound, or just under the minimum. The
+    // minimum itself, and what a hosted runner saw for 8 MiB (18 pages
+    // short), pass.
     assert!(scripted_probe(0).control(shard).is_err());
     assert!(scripted_probe(memory_bound(shard)).control(shard).is_err());
     assert!(scripted_probe(minimum - 1).control(shard).is_err());
