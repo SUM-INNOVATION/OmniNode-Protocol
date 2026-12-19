@@ -24,7 +24,7 @@ cargo run --release regen
 cargo run --release generate-corpus
 ```
 
-`generate-corpus` does **not** write the four framework corpora (`rumus_corpus.json`, `pytorch_corpus.json`, `tensorflow_corpus.json`, `caffe_corpus.json`). Each is owned by its exporter under `tools/halo2_production_mlp_{rumus,pytorch,tensorflow,caffe}_export/` (#75), which re-runs `corpus.json` through the real framework runtime and records that runtime's provenance; writing them here would put canonical-evaluator output under a framework's name. After a `corpus.json` change, `tests/cross_framework_corpus.rs` fails until each exporter's `corpus-regen` has been run (the command list is printed by `generate-corpus`). The PyTorch / TensorFlow / Caffe files can also be taken from the artifacts the `production-mlp-exporters` workflow uploads.
+`generate-corpus` does **not** write the four framework corpora (`rumus_corpus.json`, `pytorch_corpus.json`, `tensorflow_corpus.json`, `caffe_corpus.json`). Each is owned by its exporter under `tools/halo2_production_mlp_{rumus,pytorch,tensorflow,caffe}_export/` (#75), which re-runs `corpus.json` through the real framework runtime and records that runtime's provenance; writing them here would put canonical-evaluator output under a framework's name. After a `corpus.json` change, `tests/cross_framework_corpus.rs` fails until each exporter's `corpus-regen` has been run (the command list is printed by `generate-corpus`). Commit the PyTorch / TensorFlow / Caffe files from the artifacts the `production-mlp-exporters` workflow uploads: CI requires each committed framework corpus to be byte-identical to what its exactly pinned runtime writes.
 
 Fixtures written by `regen`:
 - `crates/omni-proofs-halo2-production-mlp/fixtures/halo2/params.bin`
