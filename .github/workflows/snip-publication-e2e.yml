@@ -1,20 +1,24 @@
-# Issue #149 — `run-job`'s idempotent response publication, end to end, on
-# a fresh GitHub-hosted runner, for pull requests that change the code it
-# exercises.
+# End to end against real SNIP storage, on a fresh GitHub-hosted runner, for
+# pull requests that change the code exercised:
+#
+# - issue #149: `run-job`'s idempotent response publication;
+# - issue #132: `fetch_set`, fetching a set of models published to SNIP V2,
+#   with the caller's model-hash → manifest-root map, shards verified as they
+#   are streamed into the store, and the refusal and partial-failure cases.
 #
 # It builds the pinned upstreams from their public repositories — SUM Chain
 # (`sumchain`, `setup-local-testnet`) at SUMCHAIN_COMMIT and SNIP
-# (`sum-node`) at SNIP_COMMIT — and runs the ignored test
-# `crates/omni-node/tests/snip_publication_e2e.rs` against them: a
-# one-validator synthetic devnet (chain id 1337; throwaway keys generated on
-# the runner in a temporary directory, never committed, printed or
-# uploaded) and three SNIP archives, all on the runner. The test removes
-# every process and file it created. Read-only token, no secrets, no
-# production endpoint or peer.
+# (`sum-node`) at SNIP_COMMIT — and runs the ignored tests in
+# `crates/omni-node/tests/snip_publication_e2e.rs` against them, one at a
+# time. Each starts a one-validator synthetic devnet (chain id 1337;
+# throwaway keys generated on the runner in a temporary directory, never
+# committed, printed or uploaded) and three SNIP archives, all on the runner,
+# and removes every process and file it created. Read-only token, no
+# secrets, no production endpoint or peer.
 #
 # The paths filter is the trigger: any pull request to main touching the
-# listed files runs it. It is not a required check. `workflow_dispatch`
-# runs it on demand.
+# listed files runs both tests. It is not a required check.
+# `workflow_dispatch` runs them on demand; its `test` input picks one.
 
 name: SNIP publication E2E
 
@@ -24,6 +28,12 @@ on:
     paths:
       - 'crates/omni-store/src/snip_v2.rs'
       - 'crates/omni-store/src/snip_v2_publish.rs'
+      - 'crates/omni-store/src/snip_v2_artifacts.rs'
+      - 'crates/omni-store/src/publication.rs'
+      - 'crates/omni-store/src/store.rs'
+      - 'crates/omni-store/src/fetch_slots.rs'
+      - 'crates/omni-store/src/manifest.rs'
+      - 'crates/omni-store/src/lib.rs'
       - 'crates/omni-contributor/src/run.rs'
       - 'crates/omni-contributor/src/snip.rs'
       - 'crates/omni-contributor/src/checkpoint.rs'
@@ -32,6 +42,12 @@ on:
       - 'crates/omni-node/tests/snip_publication_e2e.rs'
       - '.github/workflows/snip-publication-e2e.yml'
   workflow_dispatch:
+    inputs:
+      test:
+        description: 'Which test: all, run-job (#149) or fetch-set (#132)'
+        type: choice
+        options: [all, fetch-set, run-job]
+        default: all
 
 permissions:
   contents: read
@@ -48,7 +64,7 @@ env:
 
 jobs:
   e2e:
-    name: run-job publication E2E (synthetic devnet + SNIP archives)
+    name: SNIP E2E (synthetic devnet + SNIP archives)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -104,11 +120,25 @@ jobs:
           git -C upstream/snip rev-parse HEAD
           upstream/snip/target/release/sum-node --version
 
-      - name: E2E (ignored test, run explicitly)
+      # One test at a time: each starts its own devnet, and the #132 test
+      # measures this process's peak memory. The last check fails the step if
+      # the filter ran fewer tests than it names, so a renamed test cannot
+      # pass by not running.
+      - name: E2E (ignored tests, run explicitly, one at a time)
         env:
           OMNI_E2E_SUMCHAIN: ${{ github.workspace }}/upstream/sum-chain/target/release/sumchain
           OMNI_E2E_SETUP_LOCAL_TESTNET: ${{ github.workspace }}/upstream/sum-chain/target/release/setup-local-testnet
           OMNI_E2E_SUM_NODE: ${{ github.workspace }}/upstream/snip/target/release/sum-node
-        run: >-
-          cargo test --locked -p omni-node --test snip_publication_e2e --
-          --ignored --nocapture
+          E2E_TEST: ${{ inputs.test || 'all' }}
+        run: |
+          case "$E2E_TEST" in
+            all)       filter=;                  want=2 ;;
+            run-job)   filter=run_job_publishes; want=1 ;;
+            fetch-set) filter=fetch_set_fetches; want=1 ;;
+            *) echo "::error::unknown test: $E2E_TEST"; exit 2 ;;
+          esac
+          cargo test --locked -p omni-node --test snip_publication_e2e -- \
+            --ignored --nocapture --test-threads=1 --color never ${filter:+"$filter"} \
+            2>&1 | tee e2e.log
+          grep -Eq "^test result: ok\. $want passed; 0 failed" e2e.log \
+            || { echo "::error::expected $want ignored test(s) to run and pass"; exit 1; }
