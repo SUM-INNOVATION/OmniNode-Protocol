@@ -70,6 +70,8 @@ result-delivery.sh build                    # build or locate the test executabl
 
 Without `--test-bin`, the script builds the test executable with
 `cargo test --locked -p omni-contributor --features network --test watch_network_jobs_exit_delivery --no-run`.
+It takes the executable's path from cargo's JSON output (`scripts/acceptance/cargo-exe.sh`),
+so neither coloured output nor cargo's build-directory layout affects it.
 The executable is self-contained. A host without a toolchain can use one built on a
 host with the same OS, architecture and glibc.
 

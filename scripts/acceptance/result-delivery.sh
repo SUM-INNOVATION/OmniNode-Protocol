@@ -189,12 +189,12 @@ locate_test_bin() {
     [ -x "$TEST_BIN" ] || die "--test-bin $TEST_BIN is not executable"
     return
   fi
-  local log
-  log=$(cd "$REPO" && cargo test --locked -p omni-contributor --features network \
-          --test watch_network_jobs_exit_delivery --no-run 2>&1) || { echo "$log" >&2; die "cargo build failed"; }
-  TEST_BIN=$(printf '%s\n' "$log" | sed -n 's/.*Executable .*watch_network_jobs_exit_delivery.rs (\(.*\))$/\1/p' | tail -1)
-  [ -n "$TEST_BIN" ] || { echo "$log" >&2; die "could not find the test executable in cargo's output"; }
-  case "$TEST_BIN" in /*) ;; *) TEST_BIN="$REPO/$TEST_BIN" ;; esac
+  # The path comes from cargo's JSON output (cargo-exe.sh), not from its
+  # "Executable" line, whose colour and directory layout vary.
+  TEST_BIN=$("$REPO/scripts/acceptance/cargo-exe.sh" build --name watch_network_jobs_exit_delivery --kind test -- \
+               test --locked -p omni-contributor --features network \
+               --test watch_network_jobs_exit_delivery --no-run) \
+    || die "could not build or locate the test executable (see above)"
 }
 
 locate_test_bin

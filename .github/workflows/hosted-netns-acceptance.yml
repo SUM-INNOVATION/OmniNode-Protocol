@@ -50,6 +50,9 @@ on:
       - .github/workflows/hosted-netns-acceptance.yml
       - scripts/acceptance/netns-lab.sh
       - scripts/acceptance/hosted-netns.sh
+      - scripts/acceptance/cargo-exe.sh
+      - scripts/acceptance/result-delivery.sh
+      - scripts/acceptance/routing-controls.sh
 
 permissions:
   contents: read
@@ -84,12 +87,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-hosted-netns-
 
+      # Executable paths come from cargo's JSON output, not its "Executable"
+      # line (coloured here by CARGO_TERM_COLOR=always; its directory layout
+      # differs between cargo versions). The self-test checks the picker.
+      - name: Self-test the cargo executable picker
+        run: scripts/acceptance/cargo-exe.sh selftest
+
       - name: Build
         run: |
-          cargo build --locked -p omni-node --bin omni-node
+          node=$(scripts/acceptance/cargo-exe.sh build --name omni-node --kind bin -- \
+                   build --locked -p omni-node --bin omni-node)
           bin=$(scripts/acceptance/result-delivery.sh build)
           mkdir -p dist
-          cp target/debug/omni-node dist/omni-node
+          cp "$node" dist/omni-node
           cp "$bin" dist/watch_network_jobs_exit_delivery
           git rev-parse HEAD > dist/COMMIT
           (cd dist && sha256sum omni-node watch_network_jobs_exit_delivery COMMIT | tee SHA256SUMS)

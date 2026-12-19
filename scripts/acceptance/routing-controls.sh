@@ -41,7 +41,8 @@
 #   dial/inbound across hosts). Relay and DCUtR need a relay host; not covered.
 #
 # Options (flag, environment variable, default):
-#   --omni-node PATH       OMNI_ROUTING_OMNI_NODE     (none: cargo build -p omni-node, target/debug)
+#   --omni-node PATH       OMNI_ROUTING_OMNI_NODE     (none: cargo build -p omni-node; the path from
+#                                                     cargo's JSON output, via cargo-exe.sh)
 #   --ip IP                OMNI_ROUTING_IP            127.0.0.1 (IPv4 the local nodes are dialled on)
 #   --fence LIST           OMNI_ROUTING_FENCE         127.0.0.1,::1 (--outbound-allow for every helper
 #                                                     node, so no node here can reach another host)
@@ -153,8 +154,8 @@ fi
 
 # ── The binary ───────────────────────────────────────────────────────────────
 if [ -z "$OMNI_NODE" ]; then
-  (cd "$REPO" && cargo build --locked -p omni-node --bin omni-node) >&2 || die "cargo build failed"
-  OMNI_NODE=${CARGO_TARGET_DIR:-$REPO/target}/debug/omni-node
+  OMNI_NODE=$("$REPO/scripts/acceptance/cargo-exe.sh" build --name omni-node --kind bin -- \
+                build --locked -p omni-node --bin omni-node) || die "cargo build failed"
 fi
 [ -x "$OMNI_NODE" ] || die "omni-node not executable: $OMNI_NODE"
 
