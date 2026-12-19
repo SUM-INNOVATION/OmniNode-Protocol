@@ -249,6 +249,7 @@ scenarios on the two-host setup over several sessions, not one.
 | `loopback`, with or without an emulated link | **None.** Loopback only, every OmniNet dial fenced to `127.0.0.1,::1`, mDNS off. Nothing leaves the machine. |
 | `watcher` and `contributor` on two hosts | **Real network.** Two test hosts, over a LAN or WAN path. |
 | The same with OS-level shaping (`tc netem`, dummynet) | **Real network, shaped** by the operator on the test hosts. |
+| `watcher` and `contributor` on a netns topology (below) | **Virtual network on one machine.** Separate network namespaces on a bridge: real UDP/QUIC between kernel network stacks and `tc netem` shaping, but not separate hosts. |
 
 No production host is used or needed: every host is a test host. Fence the OmniNet
 dials of each host to the other with `--outbound-allow`.
@@ -302,4 +303,55 @@ plus one `--propagation-wait-ms 0` control each:
     `tc qdisc add dev <if> root netem delay 150ms 20ms loss 1%`, and later
     `tc qdisc del dev <if> root`.
   - **macOS:** `dnctl` and `pfctl` (dummynet).
-- Neither shaping tool is exercised by this repository's checks.
+- Outside the netns topology below, neither shaping tool is exercised by this
+  repository's checks.
+
+## On a netns topology (one Linux machine)
+
+`scripts/acceptance/hosted-netns.sh delivery` runs the matrix above with the
+`watcher` and `contributor` modes, each in its own network namespace
+(`scripts/acceptance/netns-lab.sh`):
+
+- **Topology:**
+  - the contributor in namespace `a` (10.150.0.1), the watcher in `b`
+    (10.150.0.2), and for row 4 a second watcher in `b2` (10.150.0.3);
+  - each namespace is joined by a veth pair to a Linux bridge in a separate
+    namespace;
+  - the bridge has no uplink, and every OmniNet dial is fenced to the other
+    side with `--outbound-allow`.
+- **Rows:**
+  - row 1: no shaping;
+  - row 2: `tc netem delay 150ms 20ms` on every node's egress, so each direction
+    is delayed;
+  - row 3: as row 2 with `loss 1%`, then again with `loss 5%`, each direction;
+  - row 4: two watchers.
+- **Controls and verdicts:**
+  - every row runs a `--propagation-wait-ms 0` control session in a fresh lab;
+  - a row PASSES only if its drain session passes and its control lost at least
+    one run;
+  - a control that loses nothing makes the row INCONCLUSIVE.
+- **Records:** the `tc -s qdisc` counters before and after each session (netem's
+  drop counts included), a ping between the namespaces, and each session's runner
+  records.
+
+The workflow `.github/workflows/hosted-netns-acceptance.yml` (job `delivery`) runs
+it on GitHub-hosted ubuntu runners. It runs three sessions, each on its own
+virtual machine, and keeps the records as artifacts. Without `sch_netem`, rows 2
+and 3 are SKIPPED, never emulated another way.
+
+**What it shows:**
+- the command's sequence as separate processes in separate network stacks;
+- real UDP and QUIC through the kernel;
+- latency and loss applied by the operating system's own shaper;
+- two recipients at once.
+
+**What it does not show:**
+- separate machines: one kernel, one clock and one CPU are shared;
+- a physical or WAN path: a real path's loss is bursty and correlated, netem's
+  is random;
+- NIC and driver behaviour;
+- middleboxes;
+- another operating system.
+
+Record it as a **hosted netns topology**, not as two hosts. Whether it meets
+#150's external acceptance is for the maintainers to decide.
