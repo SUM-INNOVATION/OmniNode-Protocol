@@ -22,6 +22,18 @@ all five pinned stages (hidden1_pre_relu ... output), and refuse a spec
 whose declared architecture or quantization contract differs from the one
 implemented here.
 
+The file also carries seeded_entries, this runtime's outputs for a seeded
+input set (SEED, SEEDED_COUNT, generator blake3-i16le-v1), and a provenance
+block in generator_metadata: framework, Python, NumPy and blake3 versions,
+platform, regen command, the input set (BLAKE3 of corpus.json, seed,
+counts) and outputs_blake3, a BLAKE3 hash over every output. Every entry
+also records trace_blake3, a BLAKE3 hash over all five stages of its
+forward pass. tests/cross_framework_corpus.rs re-derives the seeded inputs
+and checks every output against canonical_evaluate and every trace against
+the canonical evaluator's stages. corpus-verify requires the
+committed file to be byte-identical to corpus-regen output on the host
+(--entries-only relaxes that for a host with another runtime version).
+
 Distinct from tools/pytorch_export/, which serves the bounded
 halo2-mlp-v1 reference spec only.
 
@@ -33,7 +45,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import sys
+from importlib import metadata
 from pathlib import Path
 
 REQUIREMENTS = "tools/halo2_production_mlp_pytorch_export/requirements.txt"
@@ -82,6 +96,17 @@ EXPECTED_QUANTIZATION = {
 }
 
 STAGES = ("hidden1_pre_relu", "hidden1_after_relu", "hidden2_pre_relu", "hidden2_after_relu", "output")
+
+# The ground-truth corpus, as recorded in the provenance block.
+CORPUS_REL = "crates/omni-proofs-halo2-production-mlp/tests/fixtures/corpus.json"
+
+# Seeded input set, shared by all four production-MLP exporters and
+# re-derived by tests/cross_framework_corpus.rs: seeded entry i (label
+# seeded_NNN) has as input the 32-byte BLAKE3 hash of the UTF-8 string
+# f"{SEED}:{i}", read as 16 little-endian i16 values.
+SEEDED_GENERATOR = "blake3-i16le-v1"
+SEED = "production-fixedpoint-mlp-v1/seeded-inputs/1"
+SEEDED_COUNT = 64
 
 
 def fail(msg: str):
@@ -233,7 +258,9 @@ class Mlp:
             "description": "PyTorch corpus: every entry re-computed through an explicit int64 "
                            "dense+ReLU pipeline (torch.matmul on int64, bias promoted to the "
                            "scale^2 domain, round-half-away-from-zero, saturate to i16) over the "
-                           "production 16 -> 32 -> 16 -> 8 stack, and checked against corpus.json.",
+                           "production 16 -> 32 -> 16 -> 8 stack, and checked against corpus.json; "
+                           "seeded_entries are checked against "
+                           "canonical_evaluate by tests/cross_framework_corpus.rs.",
         }
 
 
@@ -257,6 +284,18 @@ def hex_blake3(data: bytes) -> str:
     return blake3.blake3(data).hexdigest()
 
 
+def trace_blake3(trace: dict) -> str:
+    """BLAKE3 over all five stages of one forward pass (STAGES order), each
+    i16 LE, concatenated: pins every hidden-layer value, not only the output."""
+    return hex_blake3(b"".join(encode_le(trace[stage]) for stage in STAGES))
+
+
+def seeded_input(i: int) -> list[int]:
+    """Input of seeded entry ``i`` (generator ``blake3-i16le-v1``)."""
+    digest = blake3.blake3(f"{SEED}:{i}".encode("utf-8")).digest()
+    return [int.from_bytes(digest[k:k + 2], "little", signed=True) for k in range(0, 2 * INPUT_DIM, 2)]
+
+
 def check_canonical(spec: dict, model) -> list[int]:
     ev = spec.get("canonical_evaluation", {})
     trace = model.forward(i16_list(ev.get("input"), INPUT_DIM, "canonical_evaluation.input"))
@@ -266,8 +305,15 @@ def check_canonical(spec: dict, model) -> list[int]:
     return trace["output"]
 
 
-def build_payload(spec: dict, spec_hash: str, truth: dict, model) -> dict:
-    """Re-run every ground-truth entry; fail on any disagreement before anything is written."""
+def build_payload(spec: dict, spec_hash: str, truth: dict, truth_bytes: bytes, model) -> dict:
+    """Re-run every ground-truth entry; fail on any disagreement before anything is written.
+
+    Also runs the seeded input set (``seeded_entries``), records each
+    entry's trace_blake3 (tests/cross_framework_corpus.rs checks outputs
+    and traces against the canonical evaluator), and records the provenance
+    block: runtime environment, input set (corpus hash, seed) and a BLAKE3
+    hash over every output.
+    """
     for key, want in (
         ("spec_name", spec["spec_name"]),
         ("spec_version", spec["spec_version"]),
@@ -281,13 +327,15 @@ def build_payload(spec: dict, spec_hash: str, truth: dict, model) -> dict:
         fail("corpus.json entries must be a non-empty list")
 
     entries = []
+    all_outputs_le = bytearray()  # every output, in order (entries, then seeded_entries), i16 LE
     for i, entry in enumerate(truth_entries):
         if not isinstance(entry, dict) or not isinstance(entry.get("label"), str):
             fail(f"corpus.json entry {i}: not an object with a string label")
         label = entry["label"]
         input_list = i16_list(entry.get("input"), INPUT_DIM, f"corpus.json entry {label} input")
         truth_output = i16_list(entry.get("output"), OUTPUT_DIM, f"corpus.json entry {label} output")
-        output = model.forward(input_list)["output"]
+        trace = model.forward(input_list)
+        output = trace["output"]
         if output != truth_output:
             fail(f"{FRAMEWORK} drift on corpus entry {label!r}: {FRAMEWORK} produced {output}, corpus.json has {truth_output}")
         input_hash = hex_blake3(encode_le(input_list))
@@ -295,22 +343,53 @@ def build_payload(spec: dict, spec_hash: str, truth: dict, model) -> dict:
         for key, ours in (("input_hash", input_hash), ("output_hash", output_hash)):
             if entry.get(key) != ours:
                 fail(f"corpus.json entry {label!r} {key} {entry.get(key)!r} != BLAKE3 of LE tensor {ours}")
+        all_outputs_le += encode_le(output)
         entries.append({
             "label": label,
             "input": input_list,
             "output": output,
             "input_hash": input_hash,
             "output_hash": output_hash,
+            "trace_blake3": trace_blake3(trace),
             "notes": entry.get("notes", ""),
         })
 
+    seeded_entries = []
+    for i in range(SEEDED_COUNT):
+        input_list = seeded_input(i)
+        trace = model.forward(input_list)
+        output = trace["output"]
+        all_outputs_le += encode_le(output)
+        seeded_entries.append({
+            "label": f"seeded_{i:03d}",
+            "input": input_list,
+            "output": output,
+            "input_hash": hex_blake3(encode_le(input_list)),
+            "output_hash": hex_blake3(encode_le(output)),
+            "trace_blake3": trace_blake3(trace),
+        })
+
     payload = model.runtime_header()
+    payload["generator_metadata"].update({
+        "platform": f"{platform.system()}-{platform.machine()}",
+        "blake3_version": metadata.version("blake3"),
+        "input_set": {
+            "corpus": CORPUS_REL,
+            "corpus_blake3": hex_blake3(truth_bytes),
+            "corpus_entries": len(entries),
+            "seeded_generator": SEEDED_GENERATOR,
+            "seed": SEED,
+            "seeded_count": SEEDED_COUNT,
+        },
+        "outputs_blake3": hex_blake3(bytes(all_outputs_le)),
+    })
     payload.update({
         "spec_name": spec["spec_name"],
         "spec_version": spec["spec_version"],
         "spec_hash": spec_hash,
         "tensor_encoding": spec["quantization"]["tensor_encoding"],
         "entries": entries,
+        "seeded_entries": seeded_entries,
     })
     return payload
 
@@ -321,40 +400,52 @@ def render(payload: dict) -> str:
     return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def verify(payload: dict, corpus_out: Path) -> None:
+def verify(payload: dict, corpus_out: Path, entries_only: bool) -> None:
     """Compare against the committed corpus file.
 
-    Same fields the reference exporters' corpus-verify compares for the
-    bounded spec (input, output, input_hash, output_hash per entry), plus
-    the entry count, the label, and the header the cross-framework test
-    pins. Provenance metadata may legitimately differ (another framework
-    version on another host), so it is reported, not asserted.
+    First entry by entry, for a precise error: label, input, output,
+    input_hash, output_hash and trace_blake3 of every ``entries`` and
+    ``seeded_entries`` item, both counts, and the header the
+    cross-framework test pins. Then, unless ``--entries-only``, byte
+    identity with what corpus-regen writes on this host, so the committed
+    provenance (framework, Python, NumPy and blake3 versions, platform,
+    input set, outputs hash) must be this runtime's. CI runs the exact pins in requirements.txt, so there a
+    committed file passes only if that runtime produced it.
+    ``--entries-only`` is for hosts with another runtime version.
     """
-    on_disk = json.loads(corpus_out.read_text(encoding="utf-8"))
+    if not corpus_out.is_file():
+        fail(f"{corpus_out}: missing. Run corpus-regen with the pinned runtime and commit the result.")
+    on_disk_bytes = corpus_out.read_bytes()
+    on_disk = json.loads(on_disk_bytes)
     for key in ("framework", "spec_name", "spec_version", "spec_hash", "tensor_encoding"):
         if on_disk.get(key) != payload[key]:
             fail(f"{corpus_out}: {key} drift: committed {on_disk.get(key)!r}, {FRAMEWORK} run {payload[key]!r}")
-    ours, theirs = payload["entries"], on_disk.get("entries")
-    if not isinstance(theirs, list) or len(theirs) != len(ours):
-        fail(f"{corpus_out}: entry count drift: committed {len(theirs) if isinstance(theirs, list) else theirs!r}, ground truth {len(ours)}")
-    for i, (t, d) in enumerate(zip(ours, theirs)):
-        if not isinstance(d, dict):
-            fail(f"{corpus_out}: entry {i} is not an object")
-        for key in ("label", "input", "output", "input_hash", "output_hash"):
-            if t[key] != d.get(key):
-                fail(f"{corpus_out}: entry {i} ({t['label']}) {key} drift: committed {d.get(key)!r}, {FRAMEWORK} {t[key]!r}")
-    committed_mode = on_disk.get("generation_mode")
-    committed_runtime = (on_disk.get("generator_metadata") or {}).get("runtime_mode")
-    if committed_mode != payload["generation_mode"] or committed_runtime != payload["generator_metadata"]["runtime_mode"]:
-        print(
-            f"NOTE: {corpus_out.name} on disk records generation_mode={committed_mode!r}, "
-            f"runtime_mode={committed_runtime!r}; this host would write "
-            f"generation_mode={payload['generation_mode']!r}, "
-            f"runtime_mode={payload['generator_metadata']['runtime_mode']!r}. The entries match either way; "
-            f"run corpus-regen to replace the file with this runtime's output.",
-            file=sys.stderr,
+    for list_key in ("entries", "seeded_entries"):
+        ours, theirs = payload[list_key], on_disk.get(list_key)
+        if not isinstance(theirs, list) or len(theirs) != len(ours):
+            committed = len(theirs) if isinstance(theirs, list) else "no list"
+            fail(f"{corpus_out}: {list_key} count drift: committed {committed}, {FRAMEWORK} run {len(ours)}")
+        for i, (t, d) in enumerate(zip(ours, theirs)):
+            if not isinstance(d, dict):
+                fail(f"{corpus_out}: {list_key}[{i}] is not an object")
+            for key in ("label", "input", "output", "input_hash", "output_hash", "trace_blake3"):
+                if t[key] != d.get(key):
+                    fail(f"{corpus_out}: {list_key}[{i}] ({t['label']}) {key} drift: committed {d.get(key)!r}, {FRAMEWORK} {t[key]!r}")
+    counts = f"{len(payload['entries'])} + {len(payload['seeded_entries'])} seeded entries"
+    identical = on_disk_bytes == render(payload).encode("utf-8")
+    if not identical and not entries_only:
+        fail(
+            f"{corpus_out}: the entries match {FRAMEWORK}, but the file is not byte-identical to what "
+            f"corpus-regen writes on this host ({payload['framework_version']}): its provenance or "
+            f"formatting differs (committed generation_mode={on_disk.get('generation_mode')!r}). "
+            f"Commit the file corpus-regen writes with the runtime pinned in requirements.txt, or pass "
+            f"--entries-only on a host with another runtime."
         )
-    print(f"{TOOL} corpus-verify OK ({len(ours)} entries; {payload['framework_version']})")
+    if not identical:
+        print(f"NOTE: {corpus_out.name} provenance differs from this host's runtime; not asserted (--entries-only).",
+              file=sys.stderr)
+    mode = "byte-identical to corpus-regen output" if identical else "entries only"
+    print(f"{TOOL} corpus-verify OK ({counts}; {mode}; {payload['framework_version']})")
 
 
 def main() -> int:
@@ -363,6 +454,8 @@ def main() -> int:
     p.add_argument("--spec", type=Path, default=None, help="canonical_spec.json (default: in-repo production spec)")
     p.add_argument("--corpus-in", type=Path, default=None, help="ground-truth corpus.json (default: in-repo)")
     p.add_argument("--corpus-out", type=Path, default=None, help=f"{CORPUS_FILE} to verify or write (default: in-repo)")
+    p.add_argument("--entries-only", action="store_true",
+                   help="corpus-verify: compare entries only, not byte identity (hosts with another runtime version)")
     add_runtime_args(p)
     args = p.parse_args()
 
@@ -380,16 +473,17 @@ def main() -> int:
     canonical_output = check_canonical(spec, model)
     print(f"{TOOL}: {model.label()} reproduces canonical_evaluation (all five stages); output = {canonical_output}")
 
-    truth = json.loads(corpus_in.read_text(encoding="utf-8"))
-    payload = build_payload(spec, spec_hash, truth, model)
+    truth_bytes = corpus_in.read_bytes()
+    truth = json.loads(truth_bytes)
+    payload = build_payload(spec, spec_hash, truth, truth_bytes, model)
     n = len(payload["entries"])
     print(f"{TOOL}: {model.label()} reproduces all {n} corpus.json entries (spec_hash {spec_hash})")
 
     if args.mode == "corpus-verify":
-        verify(payload, corpus_out)
+        verify(payload, corpus_out, args.entries_only)
     else:
-        corpus_out.write_text(render(payload), encoding="utf-8")
-        print(f"{TOOL} corpus-regen wrote {corpus_out} ({n} entries)")
+        corpus_out.write_bytes(render(payload).encode("utf-8"))
+        print(f"{TOOL} corpus-regen wrote {corpus_out} ({n} + {len(payload['seeded_entries'])} seeded entries)")
     return 0
 
 

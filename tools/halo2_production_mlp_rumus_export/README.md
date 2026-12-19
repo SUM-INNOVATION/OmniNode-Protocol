@@ -14,6 +14,7 @@ The root `Cargo.toml` declares `exclude = ["tools"]`, so `cargo build -p omni-no
 2. Builds the stack from RUMUS primitives: three `rumus::fixed::FixedLinear` layers (`i16 × i16` products accumulated in `i64`, bias promoted `<< scale_log2` before `rumus::fixed::requantize`) with `rumus::fixed::relu` between them. No arithmetic is re-implemented here.
 3. Runs the spec's `canonical_evaluation.input` and checks all five pinned stages (`hidden1_pre_relu`, `hidden1_after_relu`, `hidden2_pre_relu`, `hidden2_after_relu`, `output`).
 4. Runs every entry of the ground-truth `tests/fixtures/corpus.json` and fails on any output or hash drift before anything is written.
+5. Runs a seeded input set and writes it as `seeded_entries`: 64 inputs, seeded entry `i` taking as input the 32-byte BLAKE3 hash of the UTF-8 string `"production-fixedpoint-mlp-v1/seeded-inputs/1:<i>"`, read as 16 little-endian i16 values (generator `blake3-i16le-v1`, shared by all four production exporters). Every entry also records `trace_blake3`, a BLAKE3 hash over the five stages of its forward pass. `crates/omni-proofs-halo2-production-mlp/tests/cross_framework_corpus.rs` re-derives these inputs and checks every output against `canonical_evaluate` and every trace against the canonical evaluator's stages, bit for bit.
 
 ## Usage
 
@@ -28,11 +29,11 @@ cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Carg
 
 Pass `--spec` / `--corpus-in` / `--corpus-out` to override paths. Output is rendered exactly as `tools/halo2_production_mlp_regen` renders the other corpora (`serde_json::to_string_pretty` + trailing newline).
 
-The committed file records `generation_mode = LiveExport`, `runtime_mode = rumus-fixed-linear`, `rumus_version = 0.4.0`, and RUMUS's rounding / overflow identifiers.
+The committed file records `generation_mode = LiveExport`, `runtime_mode = rumus-fixed-linear`, `rumus_version = 0.4.0`, RUMUS's rounding / overflow identifiers, `regen_command`, `input_set` (path, BLAKE3 hash and entry count of `corpus.json`; seed, generator, seeded count) and `outputs_blake3`, a BLAKE3 hash over every output in order. RUMUS's output does not depend on the host, so `corpus-regen` reproduces the committed bytes on any host.
 
 ## CI
 
-`.github/workflows/production-mlp-exporters.yml` (job `rumus-export`) runs `corpus-verify` with `--locked` on every push / pull request to `main` that touches the exporters, the production spec or its fixtures, and asserts that neither this package nor `rumus` appears in the root workspace.
+`.github/workflows/production-mlp-exporters.yml` (job `rumus-export`) runs on every push / pull request to `main` that touches the exporters, the production crate's sources, spec or fixtures: it asserts that neither this package nor `rumus` appears in the root workspace, runs `corpus-regen --locked` into `$RUNNER_TEMP` and uploads the result as the `production-mlp-rumus-corpus` artifact. Job `canonical-equality` runs `cross_framework_corpus` on that file, and job `committed-fixtures` requires the committed `rumus_corpus.json` to be byte-identical to it (what `corpus-verify` checks locally).
 
 ## If RUMUS regresses
 

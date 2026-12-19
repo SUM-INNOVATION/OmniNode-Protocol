@@ -1,5 +1,8 @@
 # Issue #75 — production-MLP TensorFlow exporter dependencies.
-# Same pins as tools/tensorflow_export/ (no tf.quantization / tf.lite APIs used).
-tensorflow>=2.10,<3.0
-numpy>=1.24
-blake3>=0.3
+# Exact pins: tensorflow_corpus.json records these versions, and CI requires
+# the committed file to be byte-identical to what this runtime writes
+# (Python 3.12.12 on ubuntu-24.04, .github/workflows/production-mlp-exporters.yml).
+# No tf.quantization / tf.lite API is used.
+tensorflow==2.22.0
+numpy==2.5.4
+blake3==1.0.11

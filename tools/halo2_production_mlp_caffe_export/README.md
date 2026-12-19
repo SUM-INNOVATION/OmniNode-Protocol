@@ -13,12 +13,16 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r tools/halo2_production_mlp_caffe_export/requirements.txt
 ```
 
+The pins are exact (`numpy==2.5.4`, `blake3==1.0.11`): the committed `caffe_corpus.json` records them.
+
 ## Usage
 
 ```bash
 # Verify: the Caffe path reproduces every corpus.json entry, and the committed
-# caffe_corpus.json carries the same entries.
+# caffe_corpus.json is byte-identical to what corpus-regen writes here.
 python3 tools/halo2_production_mlp_caffe_export/halo2_production_mlp_caffe_export.py corpus-verify
+# On a host with another NumPy / Python version: compare the entries only.
+python3 tools/halo2_production_mlp_caffe_export/halo2_production_mlp_caffe_export.py corpus-verify --entries-only
 
 # Regenerate the committed caffe_corpus.json.
 python3 tools/halo2_production_mlp_caffe_export/halo2_production_mlp_caffe_export.py corpus-regen
@@ -29,7 +33,13 @@ python3 tools/halo2_production_mlp_caffe_export/halo2_production_mlp_caffe_expor
 
 Pass `--spec` / `--corpus-in` / `--corpus-out` to override paths.
 
-Both modes refuse a spec whose `spec_name` / `spec_version`, `architecture.layers` or `quantization` contract differs from the one implemented here, run the spec's `canonical_evaluation.input` and check all five pinned stages, then run every `corpus.json` entry and fail on any output or hash drift before anything is written. `corpus-verify` compares label, input, output, input_hash and output_hash per entry (plus entry count and the spec header), like the reference exporters' `corpus-verify`; provenance metadata is reported, not asserted.
+Both modes refuse a spec whose `spec_name` / `spec_version`, `architecture.layers` or `quantization` contract differs from the one implemented here, run the spec's `canonical_evaluation.input` and check all five pinned stages, then run every `corpus.json` entry and fail on any output or hash drift before anything is written. `corpus-verify` compares label, input, output, input_hash, output_hash and trace_blake3 per entry and per seeded entry (plus both counts and the spec header), then byte identity (see below).
+
+## Provenance and the seeded input set
+
+Besides the 16 `corpus.json` entries, the file carries `seeded_entries`: the selected path's outputs for 64 seeded inputs (`SEED = "production-fixedpoint-mlp-v1/seeded-inputs/1"`; seeded entry `i` has as input the 32-byte BLAKE3 hash of the UTF-8 string `"<SEED>:<i>"`, read as 16 little-endian i16 values, generator `blake3-i16le-v1`). `generator_metadata` records the runtime mode and Python, NumPy and blake3 versions, the platform, `regen_command`, `input_set` (path, BLAKE3 hash and entry count of `corpus.json`; seed, generator, seeded count) and `outputs_blake3`, a BLAKE3 hash over every output in order; every entry records `trace_blake3`, a BLAKE3 hash over the five stages of its forward pass. `crates/omni-proofs-halo2-production-mlp/tests/cross_framework_corpus.rs` re-derives the seeded inputs and checks every output against `canonical_evaluate` and every trace against the canonical evaluator's stages, bit for bit.
+
+`corpus-verify` requires the committed file to be byte-identical to what `corpus-regen` writes on the host, so the committed provenance must be this host's. `requirements.txt` pins every package exactly, and CI runs Python 3.12.12 on ubuntu-24.04: the committed file is the one that runtime writes. On a host with another runtime version, pass `--entries-only` to compare the entries alone.
 
 ## Runtime-mode contract (file-level)
 
@@ -53,4 +63,4 @@ ReLU (`maximum(x, 0)`) follows the first two dense layers.
 
 ## CI
 
-`.github/workflows/production-mlp-exporters.yml` (job `python-export`, `caffe`) installs these requirements on a GitHub-hosted runner, runs `corpus-regen` into `$RUNNER_TEMP` and uploads that file as the `production-mlp-caffe-corpus` artifact, then runs `corpus-verify` against the committed file. No Caffe runtime exists on the runner, so CI exercises the `PureNumpyCompatibility` path.
+`.github/workflows/production-mlp-exporters.yml` (job `python-export`, `caffe`) installs these requirements with Python 3.12.12 on a GitHub-hosted ubuntu-24.04 runner, runs `corpus-regen` into `$RUNNER_TEMP` and uploads that file (with `pip freeze`) as the `production-mlp-caffe-corpus` artifact. Job `canonical-equality` runs `cross_framework_corpus` on it, and job `committed-fixtures` requires the committed `caffe_corpus.json` to be byte-identical to it. To update the committed file, commit it from that artifact. No Caffe runtime exists on the runner, so CI exercises the `PureNumpyCompatibility` path.

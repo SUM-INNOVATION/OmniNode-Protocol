@@ -1,5 +1,5 @@
 {
-  "description": "RUMUS corpus: every entry re-computed through rumus::fixed::FixedLinear (i16 x i16 -> i64 accumulation, bias promoted to the scale^2 domain, rumus::fixed::requantize) and rumus::fixed::relu over the production 16 -> 32 -> 16 -> 8 stack, and checked against corpus.json.",
+  "description": "RUMUS corpus: every entry re-computed through rumus::fixed::FixedLinear (i16 x i16 -> i64 accumulation, bias promoted to the scale^2 domain, rumus::fixed::requantize) and rumus::fixed::relu over the production 16 -> 32 -> 16 -> 8 stack. `entries` are checked against corpus.json; `seeded_entries` (generator_metadata.input_set) are checked against canonical_evaluate by tests/cross_framework_corpus.rs.",
   "entries": [
     {
       "input": [
@@ -33,7 +33,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "ab6248def35a242ed93ba610cb9c2e5f223326d674d83342aff960a2e0ca414b"
     },
     {
       "input": [
@@ -67,7 +68,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "2ab08f673ae8279455eec5260c31475d14f4727bce6b9bb9269373815d2ad08b"
     },
     {
       "input": [
@@ -101,7 +103,8 @@
         17,
         -30
       ],
-      "output_hash": "abfafff1a0fd9a84ae0afcc20dc50b8671fcb8e5ed39e1216bf9e45e96f4001e"
+      "output_hash": "abfafff1a0fd9a84ae0afcc20dc50b8671fcb8e5ed39e1216bf9e45e96f4001e",
+      "trace_blake3": "5346137dde2271a6df47d292945c7816312c2d2a3b755352e03cc8dd97bda200"
     },
     {
       "input": [
@@ -135,7 +138,8 @@
         17,
         -30
       ],
-      "output_hash": "04c781eacaeacae9754dc3c016bf4523b7845e540db98bcb187b979df2e3c041"
+      "output_hash": "04c781eacaeacae9754dc3c016bf4523b7845e540db98bcb187b979df2e3c041",
+      "trace_blake3": "31e2630aec4025e012e72afa94416c5ae1de157e9e96bdae0a59f71bb79d79af"
     },
     {
       "input": [
@@ -169,7 +173,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "8a0d530ac893b69f3946f7561ff5cb59fd06d7834e27951756a5b82a2a1203ed"
     },
     {
       "input": [
@@ -203,7 +208,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "8031f6d4209231e6df297ed6cb679d7aa0467fca57d746cf5b3808e21956e397"
     },
     {
       "input": [
@@ -237,7 +243,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "fe0d07ae906b49fbe1c84241a3a44f98337547ace554ae590623cce2c909b4ba"
     },
     {
       "input": [
@@ -271,7 +278,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "1801b1d1a48715fea5d5f46c538c3899d75c1fd25cc0ca917d78fadce5b14ca8"
     },
     {
       "input": [
@@ -305,7 +313,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "5c5f94d5650b5acaeb8ebe7e5df1ff98eecb14604a01690a80cb8780f25c5119"
     },
     {
       "input": [
@@ -339,7 +348,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "2ab08f673ae8279455eec5260c31475d14f4727bce6b9bb9269373815d2ad08b"
     },
     {
       "input": [
@@ -373,7 +383,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "2ab08f673ae8279455eec5260c31475d14f4727bce6b9bb9269373815d2ad08b"
     },
     {
       "input": [
@@ -407,7 +418,8 @@
         19,
         -32
       ],
-      "output_hash": "de3896f4f5309d8f1fc5f0dfcf7e8288d5e699793df410a1575659c7554fd366"
+      "output_hash": "de3896f4f5309d8f1fc5f0dfcf7e8288d5e699793df410a1575659c7554fd366",
+      "trace_blake3": "26833f0ad592d626189a39022b0f4a2f1645102d1b7a2c74bdd5e68056773441"
     },
     {
       "input": [
@@ -441,7 +453,8 @@
         16,
         -30
       ],
-      "output_hash": "05b039db36a06654d8a2dd37a05da7f31a6eb680e4b11b0364e4eb02fc83cbf2"
+      "output_hash": "05b039db36a06654d8a2dd37a05da7f31a6eb680e4b11b0364e4eb02fc83cbf2",
+      "trace_blake3": "08a6c196a2e1f2a58e6f45641031c3d6de9ecdc7d65d9625fc37c37e7f2c3a53"
     },
     {
       "input": [
@@ -475,7 +488,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "dc4af6da0218fa7ce09679d1961726df1a9d5852d914b301569e65c4ea560b75"
     },
     {
       "input": [
@@ -509,7 +523,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "ab6248def35a242ed93ba610cb9c2e5f223326d674d83342aff960a2e0ca414b"
     },
     {
       "input": [
@@ -543,7 +558,8 @@
         16,
         -29
       ],
-      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb"
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "2b01a05a62d5ada2ba5980b32749e35e5c81a1d439849967bc9e148db3cb25ab"
     }
   ],
   "framework": "Rumus",
@@ -551,6 +567,15 @@
   "generation_mode": "LiveExport",
   "generator_metadata": {
     "exporter": "tools/halo2_production_mlp_rumus_export",
+    "input_set": {
+      "corpus": "crates/omni-proofs-halo2-production-mlp/tests/fixtures/corpus.json",
+      "corpus_blake3": "97248b7d4b27e5560cc10cac8335bf321054d771724c3a3ccac485db71a14925",
+      "corpus_entries": 16,
+      "seed": "production-fixedpoint-mlp-v1/seeded-inputs/1",
+      "seeded_count": 64,
+      "seeded_generator": "blake3-i16le-v1"
+    },
+    "outputs_blake3": "0abef8efe348a56c761fa46e0e8ece4618c3843d6a9afa2dabdeac2eda9b9209",
     "regen_command": "cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-regen",
     "rumus_crate_features": [],
     "rumus_license": "MIT OR Apache-2.0",
@@ -559,6 +584,2184 @@
     "rumus_version": "0.4.0",
     "runtime_mode": "rumus-fixed-linear"
   },
+  "seeded_entries": [
+    {
+      "input": [
+        -9888,
+        -15001,
+        19951,
+        23001,
+        6509,
+        31783,
+        2066,
+        399,
+        -2496,
+        -11440,
+        -28656,
+        1236,
+        -24728,
+        14702,
+        -30098,
+        -2228
+      ],
+      "input_hash": "3bfc515f7e6a0a8af06d8d5decdf47407aff2817a3de1bc31df2427523538fd2",
+      "label": "seeded_000",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -22,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "7aa3e9a46b6738e592b4224fa766acf13386c83459138f304255f3095dee891f",
+      "trace_blake3": "602dc0cc39b4109188b3fa6e459100cf97d0b8456503e5a822913283c2bf6405"
+    },
+    {
+      "input": [
+        6411,
+        -11534,
+        -729,
+        -1408,
+        5605,
+        -27343,
+        -1053,
+        -24082,
+        -26319,
+        -8806,
+        -4834,
+        -1876,
+        4052,
+        5094,
+        -1629,
+        -3105
+      ],
+      "input_hash": "c58fa75b31d7fb1275175f926b69759a99c03289615ad930a11a59b7e61aa030",
+      "label": "seeded_001",
+      "output": [
+        -32,
+        -12,
+        6,
+        24,
+        -21,
+        -2,
+        16,
+        -29
+      ],
+      "output_hash": "666afc22cb1c3b31a08dd39c485b15899d1eb86c79aa9a97b9dd13458c5be40d",
+      "trace_blake3": "3688a0ed80037a22a3f347fd791ccb4d8f23d98b8c6cde674639bcf257278a0c"
+    },
+    {
+      "input": [
+        -7987,
+        7794,
+        -20441,
+        28045,
+        13290,
+        -32662,
+        -10649,
+        27202,
+        23098,
+        26119,
+        19903,
+        -2560,
+        -2464,
+        26444,
+        23271,
+        21649
+      ],
+      "input_hash": "b9c576a07d2182b1e27cb36b7b040573f7738ce0639d7d9716189835650ad7b2",
+      "label": "seeded_002",
+      "output": [
+        -33,
+        -12,
+        6,
+        23,
+        -20,
+        -1,
+        15,
+        -29
+      ],
+      "output_hash": "00216df4c55307258f47936d0b33f576f4814f5ecbe5f0c6708b46d727719de4",
+      "trace_blake3": "732c216c9a3d27222e5f901d55a1ba3540ef9e0c3e95f436c8b343bb62e8be26"
+    },
+    {
+      "input": [
+        28183,
+        -22388,
+        -3809,
+        23477,
+        -5627,
+        6541,
+        -13331,
+        27388,
+        6259,
+        16253,
+        -17450,
+        -11703,
+        -4285,
+        -476,
+        22988,
+        28473
+      ],
+      "input_hash": "a24b2a70a9d3d4cbed68a7debb576eae35f8c5ce71ffa832af0f3eadcaa22b3d",
+      "label": "seeded_003",
+      "output": [
+        -33,
+        -12,
+        6,
+        23,
+        -20,
+        -2,
+        15,
+        -29
+      ],
+      "output_hash": "f49b7493bd3c2fa3cd84f7412560032272078fd46397dd10cfc4f665e65fa645",
+      "trace_blake3": "3f353d66938e513d1af403b6a6432367e95aeff99894b7c07af56938082b6303"
+    },
+    {
+      "input": [
+        860,
+        11557,
+        30841,
+        9872,
+        12400,
+        -24754,
+        -14388,
+        19827,
+        -20488,
+        32047,
+        -8370,
+        -12173,
+        -4414,
+        -23847,
+        -26665,
+        24889
+      ],
+      "input_hash": "b079c523426dd9dd38174f8086cf7cfb61fabc3d42ddb53504809887abf1d8a0",
+      "label": "seeded_004",
+      "output": [
+        -32,
+        -12,
+        6,
+        25,
+        -21,
+        -3,
+        16,
+        -29
+      ],
+      "output_hash": "addd38a915a05d41c2af2759c34b61394d84c027076885773e3d6b995b4a6ddb",
+      "trace_blake3": "2c041269393dc920d362368b910be122ad18385cb76c4f06595d714002c9f743"
+    },
+    {
+      "input": [
+        -74,
+        -29427,
+        -28554,
+        23147,
+        4997,
+        -5414,
+        12573,
+        17708,
+        27729,
+        -20641,
+        25858,
+        -18661,
+        18240,
+        21115,
+        27318,
+        26205
+      ],
+      "input_hash": "7303a2fdb735166e67b8a846f3afdf14cb44d469d8a3d4d2f949c90861b3c28e",
+      "label": "seeded_005",
+      "output": [
+        -33,
+        -11,
+        5,
+        24,
+        -21,
+        -1,
+        15,
+        -30
+      ],
+      "output_hash": "92a075c4743cd006f2e505ec76d0838644bc6a08bef5ad4f6586c56a953413a8",
+      "trace_blake3": "ba35a9bc1e9a931a63bcd01cda5d846f990f1b560523beb494fe12598be852d6"
+    },
+    {
+      "input": [
+        14904,
+        27260,
+        10811,
+        -30179,
+        183,
+        -22807,
+        17469,
+        -31038,
+        -11434,
+        -29517,
+        12691,
+        -8869,
+        -4776,
+        -3458,
+        -8072,
+        -27563
+      ],
+      "input_hash": "083ca81a40f29955ffe5f09ef25cd90b13005b79ed0366162ecfb7d90df0514b",
+      "label": "seeded_006",
+      "output": [
+        -32,
+        -14,
+        6,
+        25,
+        -20,
+        -3,
+        16,
+        -27
+      ],
+      "output_hash": "8008b536522b2aa8fef13b7abf0dbfbfc18cd37e753af11689c7f2f823fa9d43",
+      "trace_blake3": "673d2027c108de8da553be3a0442c3b7c002e9122bb6c1d5ac61172bda9d8cb6"
+    },
+    {
+      "input": [
+        -19803,
+        -7084,
+        779,
+        -30340,
+        11720,
+        -16595,
+        11185,
+        -15062,
+        5430,
+        191,
+        -196,
+        817,
+        12160,
+        18222,
+        -22392,
+        22152
+      ],
+      "input_hash": "8d3a97b7dddb25186fcd325698c9dcb605d115ed64fe69e982250fff00d6480c",
+      "label": "seeded_007",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -21,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "abfafff1a0fd9a84ae0afcc20dc50b8671fcb8e5ed39e1216bf9e45e96f4001e",
+      "trace_blake3": "944679c87167d5f61e19aee6df1cf036b15c560e3fd7ecf5449bef27bc182079"
+    },
+    {
+      "input": [
+        -19428,
+        -13260,
+        14441,
+        -9648,
+        2917,
+        1430,
+        22343,
+        -21769,
+        -17456,
+        -4447,
+        -16843,
+        -9793,
+        9704,
+        28303,
+        17325,
+        8534
+      ],
+      "input_hash": "506daf905507261b192b85ee44eda7cac38375dd8b5a102f36186be82196998a",
+      "label": "seeded_008",
+      "output": [
+        -31,
+        -14,
+        6,
+        26,
+        -22,
+        -2,
+        17,
+        -30
+      ],
+      "output_hash": "bb510f39e912af07911d9de2a4bf3511460ca07e7c6813f83d81afc02f75d22c",
+      "trace_blake3": "0bd3d17d536c2752f07d2aa494ac6889e91b3e3113dd0da3894369a028ec59f8"
+    },
+    {
+      "input": [
+        -13967,
+        -19592,
+        -20076,
+        -26534,
+        13156,
+        -31440,
+        11982,
+        29652,
+        32252,
+        -17614,
+        -30768,
+        18976,
+        31398,
+        27998,
+        18799,
+        15284
+      ],
+      "input_hash": "3320a15b3ccda147e13717d41bf619bac05ed7bfe97613cc3013dcaba5841438",
+      "label": "seeded_009",
+      "output": [
+        -31,
+        -13,
+        6,
+        25,
+        -22,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "e9083b4b56fb6a46a3ba6a143046ee8459c76781a8e103cd65625b88a873051d",
+      "trace_blake3": "16d10de520cf20f276fc6094cae1bfc637210b2f10666ab865c748161c8d70fc"
+    },
+    {
+      "input": [
+        31430,
+        -3925,
+        -27137,
+        19090,
+        -11766,
+        -31325,
+        32502,
+        24641,
+        18859,
+        18127,
+        -20138,
+        -22133,
+        -7086,
+        8392,
+        -23789,
+        13019
+      ],
+      "input_hash": "bc1765efe27386e3aeb2caf90b97b1e63a5b6b107c59ef9e12d4fc211f14241d",
+      "label": "seeded_010",
+      "output": [
+        -33,
+        -11,
+        5,
+        24,
+        -21,
+        -2,
+        15,
+        -30
+      ],
+      "output_hash": "379c304365444c13d5ecde0a12de9ae73f9d5a7f7893436256be7b8797ea437b",
+      "trace_blake3": "07cb1c18417031367162122127cbac9f3ba3c67d000ddb8504e862fc96db5078"
+    },
+    {
+      "input": [
+        24868,
+        -1117,
+        -21156,
+        17164,
+        -4816,
+        21860,
+        14154,
+        -31077,
+        11017,
+        -18241,
+        20278,
+        19004,
+        8851,
+        15745,
+        -1018,
+        -11841
+      ],
+      "input_hash": "c166efd638cc1cf7879a7769b462ef2b4e6a90bf49e7f29c8268418b2c516f11",
+      "label": "seeded_011",
+      "output": [
+        -30,
+        -13,
+        5,
+        26,
+        -22,
+        -4,
+        19,
+        -31
+      ],
+      "output_hash": "e6ff97c5eef427c18467f116f2bbb9e1ad6229f7955e42cb1617504f0a54b56a",
+      "trace_blake3": "c598d904aeea1ff6d6d28cdd6c1a5f78ec5d6ab4c213bc55901e105155a5a4d4"
+    },
+    {
+      "input": [
+        6393,
+        15688,
+        -11895,
+        -2363,
+        -4802,
+        31281,
+        18500,
+        -6337,
+        -3771,
+        -22209,
+        -32165,
+        4575,
+        29104,
+        4596,
+        25421,
+        -15604
+      ],
+      "input_hash": "f402fdd00552d2d53bae50d65a6a9c3c29344aaa3a15cca4bb00d82e0826ae46",
+      "label": "seeded_012",
+      "output": [
+        -30,
+        -13,
+        4,
+        26,
+        -22,
+        -4,
+        19,
+        -31
+      ],
+      "output_hash": "8506f7f814915935260f3acc842791fdde041cee519e19b334b222e16d76f435",
+      "trace_blake3": "e756fc36de0b725a6805e4645ce418e05914753c629270d4e3f634977361d0cb"
+    },
+    {
+      "input": [
+        16174,
+        -5568,
+        13164,
+        24678,
+        30707,
+        -9604,
+        11484,
+        -12027,
+        -6147,
+        32631,
+        -5117,
+        -21941,
+        31988,
+        -5504,
+        3656,
+        11049
+      ],
+      "input_hash": "4a01c3e01951110a2379d8460691ff7352fc93520311186778d2b1066a7d6e92",
+      "label": "seeded_013",
+      "output": [
+        -32,
+        -12,
+        5,
+        24,
+        -21,
+        -4,
+        17,
+        -31
+      ],
+      "output_hash": "07de536691888e4bca95eeb51d310d804f75bdad3589f6b0a33272cc8b12a282",
+      "trace_blake3": "0432b33633baabee9a1849edcacb29158b8c9d8cf3fb63d6c726217440acc666"
+    },
+    {
+      "input": [
+        1843,
+        -23610,
+        -4982,
+        12603,
+        -20934,
+        29184,
+        12039,
+        616,
+        -12400,
+        17320,
+        -20155,
+        23117,
+        7303,
+        -32219,
+        18549,
+        -8335
+      ],
+      "input_hash": "9e2871e3ac1654f54d620c1818c374410c032830cf6b8413073656837f796ad2",
+      "label": "seeded_014",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -22,
+        -5,
+        19,
+        -31
+      ],
+      "output_hash": "19d76b2ad48f0f99c9ef651a8ef01582eb2a17bc64d0a6a5f9f7318874f250a9",
+      "trace_blake3": "e4fdfb8109d66cff19a29660c2a336cb95b8147306f59ebe9b9c324a929c3597"
+    },
+    {
+      "input": [
+        22520,
+        7201,
+        4947,
+        2636,
+        1815,
+        12768,
+        -1447,
+        20089,
+        -30007,
+        6246,
+        -19772,
+        19396,
+        4394,
+        -292,
+        -1237,
+        29134
+      ],
+      "input_hash": "9b69cfd613539e1c7a568c51d60d1796bc4fb5428d657d647e3c177b95286a24",
+      "label": "seeded_015",
+      "output": [
+        -32,
+        -12,
+        6,
+        24,
+        -21,
+        -2,
+        16,
+        -29
+      ],
+      "output_hash": "666afc22cb1c3b31a08dd39c485b15899d1eb86c79aa9a97b9dd13458c5be40d",
+      "trace_blake3": "fcbdb199977815ff2e7bd209d733f34759eda7b7bb1c0e96e82a979040fbc63c"
+    },
+    {
+      "input": [
+        -7775,
+        12399,
+        4568,
+        -18161,
+        5818,
+        -16416,
+        4832,
+        -26313,
+        -7715,
+        8831,
+        -10919,
+        28644,
+        -10463,
+        -17922,
+        21290,
+        11512
+      ],
+      "input_hash": "a6ea7406c196ad1fb2002abb6191174f105768f8ff6e9717265d012c11182c98",
+      "label": "seeded_016",
+      "output": [
+        -31,
+        -13,
+        6,
+        25,
+        -21,
+        -2,
+        17,
+        -30
+      ],
+      "output_hash": "d23027edea9b983548fc75a81a4b689202a1fe1689fbdf9fbc75b927cb01b092",
+      "trace_blake3": "bcf33e612c7da5f2686a8fabf65f17f9e11db9147a1cde41af205733ca09f882"
+    },
+    {
+      "input": [
+        -19270,
+        26714,
+        6357,
+        19698,
+        -9185,
+        1467,
+        -17198,
+        19008,
+        -11896,
+        -30590,
+        18321,
+        -27291,
+        -19700,
+        -15849,
+        26922,
+        -27332
+      ],
+      "input_hash": "1aaf4669e6c48117dc9c0da1bb9bfa30781b4c698db01860f552986e177f598a",
+      "label": "seeded_017",
+      "output": [
+        -32,
+        -14,
+        6,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "29d8c1bac7491cfa588efdca9e9fb556cdb667882b57f7d2cdec47477f23dbef",
+      "trace_blake3": "04364f17866ea511d76e20d16cec321cf5b95ebdd94c079d81fad257c9c8076a"
+    },
+    {
+      "input": [
+        25694,
+        -8869,
+        8961,
+        -30629,
+        27008,
+        22973,
+        3097,
+        -14589,
+        4696,
+        -7622,
+        23423,
+        -19893,
+        -2088,
+        23839,
+        -6491,
+        2713
+      ],
+      "input_hash": "398363e884506f6c1cd5aea19f4a10e6c16104126387859da8c89b3ba7d691cf",
+      "label": "seeded_018",
+      "output": [
+        -30,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -30
+      ],
+      "output_hash": "05ff2c617f15eba659c5e4efff8d11480ca80d34adddb4e74bd5d440dd4c7439",
+      "trace_blake3": "832eda8c968729fba7c648a2b450b2981c7d74b54afd61c6cf93628ae5ed77fa"
+    },
+    {
+      "input": [
+        -32738,
+        -348,
+        2098,
+        -24885,
+        -30700,
+        23070,
+        30568,
+        -12666,
+        -5690,
+        -5746,
+        32110,
+        25041,
+        -26909,
+        16174,
+        23575,
+        32118
+      ],
+      "input_hash": "10da9656c480c54e6e379fcdf5ebd231b099bfeb37934cd7079dc484a1cfbae7",
+      "label": "seeded_019",
+      "output": [
+        -30,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -31
+      ],
+      "output_hash": "c6431c9dad666d61a2719a26ac5c2e27d7d441fd32a92d5412985ef1cb4988c3",
+      "trace_blake3": "a88056554f51ecf0f79ad5c0dfe2fad810537302073b37d50c633db57947385f"
+    },
+    {
+      "input": [
+        18024,
+        4193,
+        -3410,
+        -7494,
+        -17789,
+        -21069,
+        27621,
+        6342,
+        27110,
+        -1553,
+        21794,
+        2467,
+        6945,
+        21,
+        8663,
+        31118
+      ],
+      "input_hash": "7049cdb42a3a7ff29b9d7a1e90ca52c3fcbde73b254bb218dcbbbab2585ee52c",
+      "label": "seeded_020",
+      "output": [
+        -33,
+        -12,
+        6,
+        23,
+        -20,
+        -2,
+        15,
+        -28
+      ],
+      "output_hash": "9a2763dec9e4b21da17224035d430c545ca9f75bfbd6c5fd2ce32b66f65fb988",
+      "trace_blake3": "20d2476dcba1c95677e1f63cf94dd32b6baeff37dcb02dc741c9549679255f4e"
+    },
+    {
+      "input": [
+        2733,
+        8084,
+        -9312,
+        -13873,
+        -16554,
+        12807,
+        30096,
+        14679,
+        -1865,
+        -17792,
+        -27560,
+        -3819,
+        -20924,
+        -334,
+        -862,
+        29170
+      ],
+      "input_hash": "91ec255d45122995458b3525f594135d1cb51a375f160d934ea1ce8765d782de",
+      "label": "seeded_021",
+      "output": [
+        -31,
+        -14,
+        6,
+        26,
+        -22,
+        -3,
+        18,
+        -31
+      ],
+      "output_hash": "666b2787f928bd02645f5a4f9855110c2b137e0f7664fbbdb3ac454ce6f0287a",
+      "trace_blake3": "7371051f281dc1d441175ab264af2cc130d4d6b09f869dd4ee2e135c7769c012"
+    },
+    {
+      "input": [
+        8452,
+        13448,
+        -9891,
+        900,
+        30259,
+        -3590,
+        -8628,
+        -25954,
+        22201,
+        418,
+        31129,
+        -32194,
+        9660,
+        9478,
+        22843,
+        31769
+      ],
+      "input_hash": "71c05c5c5173b8ff265c9d6a733212d0b04302d67a0d0558d7b1d6894181d222",
+      "label": "seeded_022",
+      "output": [
+        -30,
+        -13,
+        4,
+        26,
+        -22,
+        -5,
+        19,
+        -31
+      ],
+      "output_hash": "90af3aa8f94aa9890caf756ad319d72dd211a40eddb16c181d2067b23e3fd989",
+      "trace_blake3": "23a969d820baf105a0ae90da5fa6c1c3d3bd42d41f1b4e1feef250460cb5a219"
+    },
+    {
+      "input": [
+        25120,
+        -16996,
+        -9131,
+        -7797,
+        28598,
+        -4554,
+        13182,
+        9184,
+        17869,
+        20536,
+        -14132,
+        23776,
+        -16979,
+        -26908,
+        24034,
+        -2024
+      ],
+      "input_hash": "1186ec1bd6fe856e52ceb10b0f43370ad78d6ac68bc8d4872d11f4e5e790fa86",
+      "label": "seeded_023",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -21,
+        -3,
+        16,
+        -29
+      ],
+      "output_hash": "e9b863599c221c066e7edeae54139ca6830a4784114e07a7db3f5d6b95e60690",
+      "trace_blake3": "36884191180ba78d89c7c6003d7b4f066186d9b7d1991f2a8e6c809f97f5e46c"
+    },
+    {
+      "input": [
+        25141,
+        -26215,
+        -17674,
+        -12178,
+        -3747,
+        -7741,
+        7538,
+        26408,
+        -24505,
+        -28459,
+        21106,
+        -20141,
+        1698,
+        320,
+        2892,
+        -26356
+      ],
+      "input_hash": "551cca0648b7e751bdf68618c24b4d42374549b7fccad880d1614773eef0cdb4",
+      "label": "seeded_024",
+      "output": [
+        -32,
+        -12,
+        6,
+        24,
+        -21,
+        -1,
+        15,
+        -30
+      ],
+      "output_hash": "4bd6fd588d0cddf6425fcfd66a6f0a4a997f4988762af3f57c04eb6808ca2cf4",
+      "trace_blake3": "2e05cdfef509f50260ffdc07d51a9256ac3eb0bb2a00a00e98f277f6859e7404"
+    },
+    {
+      "input": [
+        15209,
+        28028,
+        22431,
+        -13749,
+        8045,
+        -7870,
+        29766,
+        -8041,
+        -27407,
+        -5910,
+        -5770,
+        25554,
+        2184,
+        11636,
+        -559,
+        -2673
+      ],
+      "input_hash": "5fe74b9d8fb0f6d2def671a327b818b4bd4dafb23daede9a010e077fd144cd91",
+      "label": "seeded_025",
+      "output": [
+        -32,
+        -12,
+        6,
+        25,
+        -20,
+        -2,
+        16,
+        -29
+      ],
+      "output_hash": "045d12da6dc288fab32b1b9ce2a02f9cbd943b729d4b09f7530a22634a4d056a",
+      "trace_blake3": "880d569ac024f12f8f93ae9d5c492001014bf77b2a94c6f98b27a40e43fb06af"
+    },
+    {
+      "input": [
+        1399,
+        -7472,
+        21360,
+        -1814,
+        -24621,
+        26694,
+        -12589,
+        4754,
+        11322,
+        7821,
+        -3239,
+        29756,
+        -17130,
+        -19877,
+        2172,
+        -22380
+      ],
+      "input_hash": "7c6365e0f448766a844b189fc09d8430876e7ded9f06c071b0253478cee23456",
+      "label": "seeded_026",
+      "output": [
+        -30,
+        -13,
+        4,
+        26,
+        -22,
+        -5,
+        18,
+        -30
+      ],
+      "output_hash": "f68486e68d15b07b510d8f44bbda0b162fc05ad59b5ee1f0e85d8782122474cc",
+      "trace_blake3": "206e64bb04b734179243dc2700b2444e50b836f73b69bff87934db7918996c47"
+    },
+    {
+      "input": [
+        6060,
+        -14776,
+        10320,
+        30850,
+        -902,
+        -17130,
+        -3037,
+        -32035,
+        19742,
+        6772,
+        31816,
+        -32363,
+        5311,
+        -2202,
+        -50,
+        -19710
+      ],
+      "input_hash": "afa62c2ce1a2a63b9152af7b066537a048d79200592da196fc2db9bdaef9b3c2",
+      "label": "seeded_027",
+      "output": [
+        -32,
+        -12,
+        5,
+        24,
+        -21,
+        -5,
+        18,
+        -31
+      ],
+      "output_hash": "6ec91bb7a709a262ba4dd2b2f0a47a7ee6af31e6edb879e46d9b16748ef57013",
+      "trace_blake3": "087c02db7247c2d52dfb5fdea2764a2035d73e6c61d9704550ec7adb884be014"
+    },
+    {
+      "input": [
+        -6059,
+        -28350,
+        1482,
+        -29962,
+        16025,
+        -19875,
+        29146,
+        2381,
+        1437,
+        -1322,
+        8188,
+        21641,
+        -14043,
+        -22569,
+        -22234,
+        5703
+      ],
+      "input_hash": "8d4519dd7c1457fe4f1e35582be0c5ee9b433df05e43bc8b8f331ac4b2b7680a",
+      "label": "seeded_028",
+      "output": [
+        -33,
+        -12,
+        6,
+        24,
+        -21,
+        -1,
+        15,
+        -30
+      ],
+      "output_hash": "f6e9b0f7a422d2b969283a6f9dfec2fa417342bc1992d4f5533400408d6cfa52",
+      "trace_blake3": "6606a96b269b92dad3880c0835923eaa0fc7333a7a33fd1a429fa29a72ee6429"
+    },
+    {
+      "input": [
+        -3619,
+        3521,
+        15377,
+        -9032,
+        -19699,
+        -20022,
+        -6941,
+        -15982,
+        2973,
+        -20764,
+        32551,
+        -20423,
+        23127,
+        -23475,
+        184,
+        22882
+      ],
+      "input_hash": "56e53bc9e0d625b5f111ae69d017af3502db7cd909379dc21d7a81bbbb06c805",
+      "label": "seeded_029",
+      "output": [
+        -32,
+        -12,
+        5,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "713b932c6512ba4c22843cad1e7ee3ab182cfc96aa910cd93b0a0df771e80ca2",
+      "trace_blake3": "f2c3e9927147e924c52bf0c4437e813f531864aa36488a0866929022b244b44f"
+    },
+    {
+      "input": [
+        2004,
+        -22773,
+        -8790,
+        10029,
+        -22092,
+        28932,
+        32492,
+        -26127,
+        -24496,
+        -3113,
+        -31875,
+        -19249,
+        -4082,
+        -15011,
+        -19069,
+        8482
+      ],
+      "input_hash": "daa926614ce7cc608b3e6660597b9613f69e857062b4dc4c53e309b9f0880e4b",
+      "label": "seeded_030",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -22,
+        -4,
+        18,
+        -31
+      ],
+      "output_hash": "7073ae8860fe9340160ce74a87e0bbc3210f769d91144ad0ff02b8625ebb7e34",
+      "trace_blake3": "a697b124175c27fa778246ec533be9b8bff95a83b6b0399e0bd2578459b79678"
+    },
+    {
+      "input": [
+        -9160,
+        11819,
+        1634,
+        -23985,
+        -5766,
+        4664,
+        -5603,
+        -22824,
+        -12095,
+        -3129,
+        19194,
+        -29517,
+        11016,
+        -10785,
+        8864,
+        24650
+      ],
+      "input_hash": "a9a35f7e574729b491351ed3adc112edb2c6155ac9c4fc3664afdc7a4e7c888b",
+      "label": "seeded_031",
+      "output": [
+        -31,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -30
+      ],
+      "output_hash": "1753b8e29b75fc5840a566d9abd8032d9613903f49a696f6ba82d6b858880108",
+      "trace_blake3": "54095687e43b4ec5a69c608856e1b2dddfe9fc0d0c5e3e42caa1eeca15a9e6d8"
+    },
+    {
+      "input": [
+        2184,
+        23778,
+        -14433,
+        22734,
+        14595,
+        22806,
+        -3471,
+        21101,
+        18207,
+        1293,
+        1744,
+        -25559,
+        14308,
+        21159,
+        -11811,
+        13330
+      ],
+      "input_hash": "534322f5afdddfe6a9a5ea782ffcfea4ee199bef250a1e3e15ad294908b25548",
+      "label": "seeded_032",
+      "output": [
+        -32,
+        -12,
+        5,
+        24,
+        -21,
+        -3,
+        16,
+        -31
+      ],
+      "output_hash": "82695ec4a3e8579275083107930a2c1064e0a093bd33ba296d9c159078c39cd4",
+      "trace_blake3": "50b888da274b022fef4cbff2fee4bd8a56088eeb04f132763dc0dc054a31e523"
+    },
+    {
+      "input": [
+        29267,
+        -21759,
+        -5893,
+        -6714,
+        -10819,
+        -21186,
+        -27691,
+        15898,
+        -16073,
+        -18838,
+        28223,
+        4598,
+        29000,
+        4349,
+        -28716,
+        4071
+      ],
+      "input_hash": "20a3a8ad769b41414cd613689dbf1c071353b332df29fb89f5a729a42150177a",
+      "label": "seeded_033",
+      "output": [
+        -33,
+        -11,
+        5,
+        23,
+        -19,
+        -2,
+        14,
+        -27
+      ],
+      "output_hash": "92e2a264dde5271e9b0f5c7c699c25f801c77dfe13ccbd73c295bae023b6634a",
+      "trace_blake3": "8cf4b73670dc8a09a03c159cfa661347d2b2bebe61b62f54842f13a88164f451"
+    },
+    {
+      "input": [
+        21213,
+        28715,
+        -25369,
+        -25230,
+        -9763,
+        -23631,
+        -16893,
+        9083,
+        -1513,
+        7776,
+        16866,
+        -556,
+        2051,
+        -29174,
+        557,
+        -9299
+      ],
+      "input_hash": "ceb6edb4daff1e2b776c10584d613b1d44d0ed1be8663cd386fde9a419c0d7a2",
+      "label": "seeded_034",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -21,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "abfafff1a0fd9a84ae0afcc20dc50b8671fcb8e5ed39e1216bf9e45e96f4001e",
+      "trace_blake3": "4034631e281dae544bb81eb5c6cbaef6e3f0671ddc7aeaed9f90490935286783"
+    },
+    {
+      "input": [
+        -29370,
+        8572,
+        -2233,
+        20051,
+        -27023,
+        -19296,
+        -17049,
+        11650,
+        3898,
+        24869,
+        1399,
+        -19603,
+        -23218,
+        -26829,
+        1302,
+        13450
+      ],
+      "input_hash": "03b13c07bd2b83ca68108d6a3c8964e39e2d83123b4e7cd3310f90d52afece67",
+      "label": "seeded_035",
+      "output": [
+        -31,
+        -13,
+        6,
+        25,
+        -21,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "04c781eacaeacae9754dc3c016bf4523b7845e540db98bcb187b979df2e3c041",
+      "trace_blake3": "f4ceabdd1c58f69501ed4c1bbe6155db4c016a42d80f01687654c198b12c7a83"
+    },
+    {
+      "input": [
+        2249,
+        13242,
+        -4934,
+        1664,
+        21009,
+        -25726,
+        7037,
+        3971,
+        6311,
+        -5581,
+        25064,
+        16250,
+        1434,
+        26193,
+        16451,
+        29006
+      ],
+      "input_hash": "e5c1399a2668b716fb9f5df181e76480a2291e829487071925f22973ab81afc0",
+      "label": "seeded_036",
+      "output": [
+        -33,
+        -11,
+        6,
+        24,
+        -20,
+        -2,
+        15,
+        -28
+      ],
+      "output_hash": "98055991c3c766981b366c615d5513040c605772e8b5786de715422d831a049b",
+      "trace_blake3": "aa5bf10f263a61347797f3817d692499527d35cb56e46d33766d3a6cb9222c3b"
+    },
+    {
+      "input": [
+        -31357,
+        8097,
+        -30062,
+        -11937,
+        -1124,
+        12576,
+        6430,
+        11688,
+        -29631,
+        -26456,
+        -8180,
+        20565,
+        -25082,
+        13821,
+        -16415,
+        -16946
+      ],
+      "input_hash": "3d96d081574a84c8c8ef5f3c1718b2672f23058a4bc43d8a929fbff4a280264b",
+      "label": "seeded_037",
+      "output": [
+        -32,
+        -14,
+        6,
+        24,
+        -20,
+        -3,
+        16,
+        -27
+      ],
+      "output_hash": "37c257f8bcf0680ab60242a97ea9c08541676c759c6212a2b6f3d68b7adbb632",
+      "trace_blake3": "aec4a6d6710862756f10eb73c5a188e87289fddb238d0349e4db33bd24e02648"
+    },
+    {
+      "input": [
+        29320,
+        -11567,
+        -14452,
+        -14692,
+        12901,
+        29426,
+        -25892,
+        -12723,
+        1840,
+        3824,
+        -29593,
+        -28360,
+        25783,
+        -14579,
+        23148,
+        18594
+      ],
+      "input_hash": "212fea0b7f07a904ee1579fd132b2a9be0b4d2579e2bbdf552a504eb18c34c9c",
+      "label": "seeded_038",
+      "output": [
+        -31,
+        -12,
+        5,
+        25,
+        -22,
+        -4,
+        18,
+        -31
+      ],
+      "output_hash": "e4f056fd6516bed9739e4019e4391adca824b52e7ff9f30cc1b7740d32d60f95",
+      "trace_blake3": "7d13b75d7bb251af4b3cd27c9ebd82e9bf3d418ff5a9911a84eec9beebf1d099"
+    },
+    {
+      "input": [
+        24868,
+        -20,
+        -29081,
+        4323,
+        -26532,
+        -18059,
+        -24056,
+        -22000,
+        -9465,
+        684,
+        -18426,
+        18395,
+        22042,
+        -22189,
+        19549,
+        -31713
+      ],
+      "input_hash": "d2ee2ddb776281abee66c163ef39873431b5284922e7c7dbfd7be7e9acc37855",
+      "label": "seeded_039",
+      "output": [
+        -31,
+        -13,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -31
+      ],
+      "output_hash": "22a9b26bb00f7f17fd5347b37736bb1729dd3566b2071c044f0332883cbf1d56",
+      "trace_blake3": "bc5230a728847de285a412dbb9cf4bf114926c158708b85c4747cf93dd4cee70"
+    },
+    {
+      "input": [
+        -1081,
+        -2645,
+        11033,
+        -17584,
+        -28187,
+        10206,
+        12878,
+        7900,
+        30613,
+        -6268,
+        -23286,
+        -21240,
+        22212,
+        -27337,
+        30558,
+        32071
+      ],
+      "input_hash": "94737d2d1c4ed58c229bf404c1ceec45c922534c47ec9e7cdb1891d830702848",
+      "label": "seeded_040",
+      "output": [
+        -30,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        19,
+        -31
+      ],
+      "output_hash": "a4be56fb6374d6bfd07a0052f24007d63c6c1ec1da725f1d4b3f3fd3a63e14ad",
+      "trace_blake3": "3ad6cb0fdc0e48cb1e4a3b4e1bec4f91840eb345efae863ffe2276cf5d4b8d1e"
+    },
+    {
+      "input": [
+        29885,
+        29804,
+        -23465,
+        -17691,
+        -14816,
+        -30277,
+        30672,
+        -621,
+        -17719,
+        20950,
+        -27003,
+        -25969,
+        -138,
+        -12646,
+        26019,
+        -27568
+      ],
+      "input_hash": "6067839a15180a0c1ccac02a187ff23403d14e8b273e960aae7891fbbecc8892",
+      "label": "seeded_041",
+      "output": [
+        -31,
+        -13,
+        6,
+        25,
+        -22,
+        -3,
+        17,
+        -30
+      ],
+      "output_hash": "e9083b4b56fb6a46a3ba6a143046ee8459c76781a8e103cd65625b88a873051d",
+      "trace_blake3": "70dd1b40c8dbaab39fcce4a447ccf962946982c02577a0a306b3aff8e1d0ce48"
+    },
+    {
+      "input": [
+        -12166,
+        -16106,
+        -6771,
+        26957,
+        15374,
+        6045,
+        -26242,
+        -7608,
+        31143,
+        29040,
+        -27428,
+        10436,
+        -4994,
+        30721,
+        -16775,
+        -3670
+      ],
+      "input_hash": "b9f016e98bb599fe632417dc334528a6f5bb267e20397bc79bd0513868514175",
+      "label": "seeded_042",
+      "output": [
+        -31,
+        -14,
+        4,
+        25,
+        -21,
+        -5,
+        18,
+        -30
+      ],
+      "output_hash": "916c4a1951628a39a5e5dcf33ffd8fb6e06216e7d36ee66e7de9d8834f4b5408",
+      "trace_blake3": "be4176752657ae5a54c6e282f35a6c6f50dbc05148ee6ce9c1907bb972eb8f6c"
+    },
+    {
+      "input": [
+        -8425,
+        -15502,
+        21104,
+        12353,
+        -20150,
+        711,
+        -8713,
+        18030,
+        18118,
+        8072,
+        16412,
+        25427,
+        28605,
+        -27650,
+        -11362,
+        -27376
+      ],
+      "input_hash": "5c7a0ec223134c45f16bafa9de17457d90446a61027ad9043358a9edfe6edd5b",
+      "label": "seeded_043",
+      "output": [
+        -32,
+        -13,
+        5,
+        24,
+        -21,
+        -4,
+        16,
+        -29
+      ],
+      "output_hash": "0fa622968b4ceb3d3186707e13549fab2ceec7835f51e2223bf0e849dea1718f",
+      "trace_blake3": "8be0bcc1ea78b053648adcc293c80560869ac9c84f8f3df21e4357f573bf598c"
+    },
+    {
+      "input": [
+        -17092,
+        -11697,
+        -10723,
+        -17955,
+        31554,
+        15644,
+        -6787,
+        9214,
+        -32562,
+        1218,
+        -32241,
+        -2368,
+        6617,
+        -21816,
+        2884,
+        22926
+      ],
+      "input_hash": "a2518be3d731bb443495b78a2d00454688096575a15da0941fa50880c3e2b07a",
+      "label": "seeded_044",
+      "output": [
+        -33,
+        -12,
+        6,
+        24,
+        -20,
+        -2,
+        15,
+        -29
+      ],
+      "output_hash": "9751f950519049dc7183afde8b2b18ed163dd1c816e5e1dd0734fbfb74014d86",
+      "trace_blake3": "c12f03f7de22a7d57a287569a87e03aa205c62d2951245edc1c809197e942504"
+    },
+    {
+      "input": [
+        -28023,
+        27022,
+        18262,
+        -26610,
+        -26602,
+        28391,
+        -14104,
+        -9161,
+        7131,
+        31101,
+        4330,
+        -13041,
+        -9801,
+        28794,
+        20488,
+        31079
+      ],
+      "input_hash": "13bf9db7859e036b59c7e1a1f234ea7e563416b9306c4a12fa5e9425f119b5cf",
+      "label": "seeded_045",
+      "output": [
+        -30,
+        -13,
+        4,
+        26,
+        -22,
+        -5,
+        19,
+        -31
+      ],
+      "output_hash": "90af3aa8f94aa9890caf756ad319d72dd211a40eddb16c181d2067b23e3fd989",
+      "trace_blake3": "8c77e99d24f268da18cda70e9bedfaad82b5a09458f09c7454016002fc16fe00"
+    },
+    {
+      "input": [
+        -29141,
+        -27516,
+        8989,
+        -11009,
+        -8251,
+        -13392,
+        -32589,
+        -5880,
+        186,
+        -24181,
+        -12146,
+        -2585,
+        -16031,
+        27940,
+        -19656,
+        22483
+      ],
+      "input_hash": "bff92aa48465fd7428afdd21cc5f765e507bb7abd4592a8d0089a3f40cdbc0ce",
+      "label": "seeded_046",
+      "output": [
+        -32,
+        -12,
+        6,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "87f3bb1f9abd1510b702e556e054ed2bae25671728021310a756053871451e24",
+      "trace_blake3": "361cc75de28e979b1d4486cacc2167b8605f2a48add3ff4864b10808ce9b2d0b"
+    },
+    {
+      "input": [
+        -2325,
+        -549,
+        18605,
+        1736,
+        -11070,
+        -25552,
+        23713,
+        29128,
+        -3477,
+        -28326,
+        23165,
+        12636,
+        -3831,
+        -26166,
+        -7902,
+        31106
+      ],
+      "input_hash": "1a63b9f449800013531bbdf0bd2548889fdb4554c0c6ff64cd6912a8a0e3cb94",
+      "label": "seeded_047",
+      "output": [
+        -33,
+        -12,
+        6,
+        24,
+        -20,
+        -2,
+        16,
+        -28
+      ],
+      "output_hash": "fd0548847df717e8df4353b56ccde33d25d4573692d45e87ef4375978abde8f1",
+      "trace_blake3": "9714cd35785607fa1d3706cd859235a0ca974c1b6e1e43b9ad7176eb8fd6eb4e"
+    },
+    {
+      "input": [
+        1151,
+        -4048,
+        -20471,
+        -15577,
+        14883,
+        -29991,
+        -284,
+        -26575,
+        10775,
+        -2952,
+        -24913,
+        23223,
+        -26955,
+        -18408,
+        12071,
+        3589
+      ],
+      "input_hash": "b365a311b7a3be0647e89613bace7dc724d4cd8de0bae9b750a2b3d3a1b21aa2",
+      "label": "seeded_048",
+      "output": [
+        -32,
+        -13,
+        6,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "0ea1fbe53352886dd7b62fc852349d179dadbad8ed93efc04f370ee6dad82059",
+      "trace_blake3": "25d13762d42864434cfd79ebae0297232f1c4fb268422b424d7d12f489d9f5a1"
+    },
+    {
+      "input": [
+        11782,
+        -30215,
+        9391,
+        13553,
+        32034,
+        -24405,
+        30091,
+        19606,
+        -10216,
+        30361,
+        -31371,
+        1381,
+        -3838,
+        10499,
+        -29220,
+        1512
+      ],
+      "input_hash": "c73a9fd5ee88c36052fad90d1781600408c3d1a5eaa31b2b506f8600ed4f6bff",
+      "label": "seeded_049",
+      "output": [
+        -32,
+        -12,
+        6,
+        24,
+        -21,
+        -2,
+        15,
+        -30
+      ],
+      "output_hash": "a00eb7984f7e5f5232bfd356069d828804cdcb8735a0e86d7a57f2345c63876a",
+      "trace_blake3": "4ae68df2a16203245298d3d96086df6b082c4df4ac4cc6c522dc38c17791cd0a"
+    },
+    {
+      "input": [
+        2880,
+        -658,
+        29859,
+        -28900,
+        25693,
+        -32379,
+        10373,
+        -21736,
+        -2348,
+        5799,
+        -4269,
+        -32193,
+        -32608,
+        -12445,
+        5212,
+        6694
+      ],
+      "input_hash": "eb3b8954789c48dcd3aa59f1310927a2ea9916c34e2e4d73c5e0811b25381a19",
+      "label": "seeded_050",
+      "output": [
+        -32,
+        -13,
+        6,
+        24,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "afa3b54c71088411cac3f84a493048a5e70e3bf984f746e1e31f52d8a1b5e922",
+      "trace_blake3": "21e9dbfe039217623779497598713d1a6004e69d059e2997b163fe2835b81e61"
+    },
+    {
+      "input": [
+        -28022,
+        6876,
+        -4772,
+        -18938,
+        8665,
+        -12056,
+        -32084,
+        3927,
+        -6525,
+        -12242,
+        14445,
+        -24219,
+        8872,
+        -28789,
+        -10600,
+        3950
+      ],
+      "input_hash": "50b3ca2162b04cd8a856a175c083ef55d1407c0119935e70e7f966e0ca833839",
+      "label": "seeded_051",
+      "output": [
+        -32,
+        -12,
+        6,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "87f3bb1f9abd1510b702e556e054ed2bae25671728021310a756053871451e24",
+      "trace_blake3": "05d4fd9c8b489c42e8a49f0b3947973e27383044d8373df6a7cfcad440af13f2"
+    },
+    {
+      "input": [
+        2057,
+        -9427,
+        -18342,
+        4405,
+        13461,
+        -28711,
+        -5683,
+        -32451,
+        5542,
+        -20842,
+        22601,
+        27062,
+        -29912,
+        24311,
+        -30231,
+        -6210
+      ],
+      "input_hash": "58a0b3f1f0741b4a8ce2d434929fbb942dac8736f02ee85ac9cdc1340da784c8",
+      "label": "seeded_052",
+      "output": [
+        -33,
+        -12,
+        6,
+        23,
+        -19,
+        -2,
+        14,
+        -27
+      ],
+      "output_hash": "99921fd36129f325681c99972ef5f2d3ee0b49d364ec9b309838172454f82ce4",
+      "trace_blake3": "5eab40edee71eb87e7946c5db6e05c6ec1596d82b38baa57b14ef27373cd9edd"
+    },
+    {
+      "input": [
+        -7180,
+        -28685,
+        24064,
+        -24369,
+        -10020,
+        -31995,
+        -15787,
+        30055,
+        -9035,
+        -11194,
+        -14465,
+        4350,
+        -26068,
+        16553,
+        15200,
+        -23322
+      ],
+      "input_hash": "45a1bb818e575ac99e6140c6e21e6c46dd2c66b64db4ac6dee90874c6be9d568",
+      "label": "seeded_053",
+      "output": [
+        -31,
+        -14,
+        5,
+        26,
+        -22,
+        -3,
+        18,
+        -31
+      ],
+      "output_hash": "6e707f5a4e4114bd25d4c68346590d06d84b23f5a8e85d7350c41f5f0ddf9f4b",
+      "trace_blake3": "7406e1c0d878617dd2f9865dadc7bd268e5b9d79d126f41f02870858b4d69b02"
+    },
+    {
+      "input": [
+        1349,
+        -6792,
+        17292,
+        -17145,
+        11416,
+        28824,
+        7255,
+        -10242,
+        16930,
+        260,
+        -25698,
+        -16162,
+        -28093,
+        26812,
+        -17138,
+        -30066
+      ],
+      "input_hash": "2f359ea4ea775d689c3acd8f763fcc62828a40b57540f2a10875530c0f9dc114",
+      "label": "seeded_054",
+      "output": [
+        -30,
+        -14,
+        5,
+        25,
+        -22,
+        -4,
+        18,
+        -30
+      ],
+      "output_hash": "f0dc148e9fe4dce087c79bd5594d9d06be1fc11c0e478247cc2febde99831108",
+      "trace_blake3": "390b67862d5460ddee82c0fc4cbba1f86591de5a7f7a194649c51cbf07c8b0c5"
+    },
+    {
+      "input": [
+        24811,
+        -4989,
+        6322,
+        -19436,
+        -8842,
+        2987,
+        10454,
+        -27338,
+        -21711,
+        -29743,
+        -21559,
+        -12438,
+        32566,
+        -7024,
+        -13630,
+        7265
+      ],
+      "input_hash": "fb26f4d40bc9148b7a8da4e1d9d1caf95c7da30bf6b386110c1a057a164f0b3d",
+      "label": "seeded_055",
+      "output": [
+        -31,
+        -13,
+        5,
+        25,
+        -22,
+        -4,
+        19,
+        -31
+      ],
+      "output_hash": "2d8f775acec7cdf037f2d244476f78c62bf7355af5063915a964c27544d6cae4",
+      "trace_blake3": "c33dd84ac05e5b2a63ba7980736fcc4fe54573eef0e1a8dc464c598299c531cf"
+    },
+    {
+      "input": [
+        -18289,
+        3273,
+        -5859,
+        -26160,
+        -17153,
+        -10946,
+        10985,
+        -4250,
+        29386,
+        19458,
+        -3402,
+        26141,
+        26032,
+        -22215,
+        12264,
+        -8679
+      ],
+      "input_hash": "eea8955a5511733226ce1fc09525ddbae13fec7cf1066a7536f25ddb2bef4cc7",
+      "label": "seeded_056",
+      "output": [
+        -30,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -31
+      ],
+      "output_hash": "c6431c9dad666d61a2719a26ac5c2e27d7d441fd32a92d5412985ef1cb4988c3",
+      "trace_blake3": "eae3024f1aa5765028640f52852770a4d157559505d8382b6cbca04156d82786"
+    },
+    {
+      "input": [
+        -7590,
+        -17834,
+        -22828,
+        16090,
+        4762,
+        -30850,
+        7542,
+        -5384,
+        -13940,
+        -14387,
+        -27000,
+        -4746,
+        -3306,
+        30006,
+        -8318,
+        -18933
+      ],
+      "input_hash": "fc67a7f72be50f3f6642f12cd3c67c071d890d5a6924c29b1950ce6e53671009",
+      "label": "seeded_057",
+      "output": [
+        -32,
+        -12,
+        6,
+        24,
+        -21,
+        -3,
+        16,
+        -30
+      ],
+      "output_hash": "d1771e18911bec69bfdb9e6ccc6547fb9e84710d81630ba7624460984b063cf1",
+      "trace_blake3": "eab964d209c0b4a2a40343433e081ec89a6fa4306db8320962f08c487eae1139"
+    },
+    {
+      "input": [
+        -29266,
+        11245,
+        -28696,
+        -12149,
+        26427,
+        32638,
+        -26569,
+        -18405,
+        -20667,
+        18352,
+        -11796,
+        -32248,
+        -12693,
+        8532,
+        29595,
+        23331
+      ],
+      "input_hash": "7ca6335eb662f164f573bb77224d6c024956c757e91e3d9ed9c838143cb0eaec",
+      "label": "seeded_058",
+      "output": [
+        -30,
+        -14,
+        5,
+        26,
+        -22,
+        -4,
+        18,
+        -30
+      ],
+      "output_hash": "05ff2c617f15eba659c5e4efff8d11480ca80d34adddb4e74bd5d440dd4c7439",
+      "trace_blake3": "2d748785e1fd922b6f840fe5b6bd4500cf53a9051432d347c54bf80413315cf4"
+    },
+    {
+      "input": [
+        -6582,
+        -1800,
+        -846,
+        -20140,
+        -9281,
+        31134,
+        12671,
+        4675,
+        25723,
+        19125,
+        -27977,
+        -14244,
+        27838,
+        1330,
+        8494,
+        9300
+      ],
+      "input_hash": "63e9ea866a046e7da079ae575e88febc906ec0e47673a79a3478ee4a1b156076",
+      "label": "seeded_059",
+      "output": [
+        -30,
+        -13,
+        4,
+        26,
+        -22,
+        -5,
+        19,
+        -31
+      ],
+      "output_hash": "90af3aa8f94aa9890caf756ad319d72dd211a40eddb16c181d2067b23e3fd989",
+      "trace_blake3": "81b01af8e5f7b8bcf32f4dbaac3edc3e89941bed40d13eeef3d1e9cc22d9e321"
+    },
+    {
+      "input": [
+        -5751,
+        1555,
+        -22935,
+        -22288,
+        -22065,
+        32397,
+        25047,
+        9644,
+        8387,
+        -9562,
+        4145,
+        -20459,
+        -25552,
+        20031,
+        18472,
+        -16185
+      ],
+      "input_hash": "cfba4343d3615e3b30bc8c8a1f4e054b5590e4f596b9718eb876bee75bbd632c",
+      "label": "seeded_060",
+      "output": [
+        -30,
+        -14,
+        5,
+        25,
+        -22,
+        -4,
+        18,
+        -30
+      ],
+      "output_hash": "f0dc148e9fe4dce087c79bd5594d9d06be1fc11c0e478247cc2febde99831108",
+      "trace_blake3": "8e39fc1f8abf390544e1bc60926eb9cd8b07862d9b3ed6662384da5a8876a70f"
+    },
+    {
+      "input": [
+        2419,
+        -187,
+        -11887,
+        5752,
+        -24649,
+        -31331,
+        -21862,
+        21811,
+        -8072,
+        -17933,
+        18759,
+        17077,
+        -23188,
+        -1801,
+        25956,
+        -21324
+      ],
+      "input_hash": "ad632ac20d0732dd4e51e8936fd0b96125d0995d43f4658888e05686c0f96ec7",
+      "label": "seeded_061",
+      "output": [
+        -32,
+        -13,
+        5,
+        25,
+        -21,
+        -3,
+        17,
+        -29
+      ],
+      "output_hash": "dff375144595665a559a734605e5a257955cb1f0632cddfc6084a33ec20d08d7",
+      "trace_blake3": "c744ce7d5b5315d448dd4c3d3533b41125a569f2820fc36da92de7a80644ed20"
+    },
+    {
+      "input": [
+        -29737,
+        -15279,
+        -9156,
+        16991,
+        26279,
+        -14434,
+        -13705,
+        -7723,
+        26025,
+        -14396,
+        28303,
+        -952,
+        1727,
+        -26003,
+        -29229,
+        7798
+      ],
+      "input_hash": "b4fdd513ee882931857db20819518dc546f6f14d6eb56dccc2034bc3c868e69f",
+      "label": "seeded_062",
+      "output": [
+        -33,
+        -11,
+        6,
+        23,
+        -20,
+        -1,
+        14,
+        -29
+      ],
+      "output_hash": "5a4be62c40718d53601b55d1d1759f1309410af6324d60bd651859dd152334de",
+      "trace_blake3": "ca477931d40f0784bf89a0888b7efabc059a59f01ea4c4f95ed9af4bcbe59c1c"
+    },
+    {
+      "input": [
+        -16584,
+        -24818,
+        21165,
+        -24838,
+        -549,
+        1235,
+        -14940,
+        7620,
+        -24918,
+        -1605,
+        6672,
+        -4477,
+        -26514,
+        31615,
+        -21386,
+        -16874
+      ],
+      "input_hash": "75d5ff88567fb04bd2ba6bbb1089e9cf9705d2fc3ea4e2504f6c6d5a692266b7",
+      "label": "seeded_063",
+      "output": [
+        -32,
+        -12,
+        5,
+        25,
+        -20,
+        -3,
+        16,
+        -28
+      ],
+      "output_hash": "713b932c6512ba4c22843cad1e7ee3ab182cfc96aa910cd93b0a0df771e80ca2",
+      "trace_blake3": "374f83f060232bd1d3aa0f0e056fc542cc6b28e9e2f1ec84a7a570b3f283d234"
+    }
+  ],
   "spec_hash": "1c95eea59ab7fe811f1a3c668798221577225c917846888a803b939f9cbda741",
   "spec_name": "production-fixedpoint-mlp-v1",
   "spec_version": 1,

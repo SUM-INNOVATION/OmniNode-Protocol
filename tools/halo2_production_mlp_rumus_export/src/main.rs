@@ -17,6 +17,16 @@
 //! `canonical_evaluation.input` through RUMUS and check all five pinned
 //! stages (`hidden1_pre_relu` … `output`).
 //!
+//! The file also carries `seeded_entries`, RUMUS's outputs for a seeded
+//! input set (`SEED`, `SEEDED_COUNT`, generator `blake3-i16le-v1`), and a
+//! provenance block in `generator_metadata`: the regen command, the input
+//! set (BLAKE3 of `corpus.json`, seed, counts) and `outputs_blake3`, a
+//! BLAKE3 hash over every output. Every entry also records `trace_blake3`,
+//! a BLAKE3 hash over all five stages of its forward pass.
+//! `tests/cross_framework_corpus.rs` re-derives the seeded inputs and
+//! checks every output against `canonical_evaluate` and every trace
+//! against the canonical evaluator's stages.
+//!
 //! The arithmetic is RUMUS's, not re-implemented here:
 //! `rumus::fixed::FixedLinear::forward` accumulates `i16 × i16` products
 //! in `i64`, promotes the bias into the scale² domain before calling
@@ -52,6 +62,17 @@ const OUTPUT_DIM: usize = 8;
 /// Must match the exact `rumus = "=0.4.0"` pin in Cargo.toml.
 const RUMUS_VERSION: &str = "0.4.0";
 const FRAMEWORK: &str = "Rumus";
+const REGEN_COMMAND: &str = "cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-regen";
+/// The ground-truth corpus, as recorded in the provenance block.
+const CORPUS_REL: &str = "crates/omni-proofs-halo2-production-mlp/tests/fixtures/corpus.json";
+
+// Seeded input set, shared by all four production-MLP exporters and
+// re-derived by `tests/cross_framework_corpus.rs`: seeded entry `i`
+// (label `seeded_NNN`) has as input the 32-byte BLAKE3 hash of the UTF-8
+// string `"<SEED>:<i>"`, read as 16 little-endian i16 values.
+const SEEDED_GENERATOR: &str = "blake3-i16le-v1";
+const SEED: &str = "production-fixedpoint-mlp-v1/seeded-inputs/1";
+const SEEDED_COUNT: usize = 64;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Mode {
@@ -353,8 +374,35 @@ fn encode_le(values: &[i16]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+/// BLAKE3 over all five stages of one forward pass (`hidden1_pre_relu`,
+/// `hidden1_after_relu`, `hidden2_pre_relu`, `hidden2_after_relu`,
+/// `output`), each i16 LE, concatenated: `trace_blake3` pins every
+/// hidden-layer value, not only the output.
+fn trace_blake3(t: &Trace) -> String {
+    let mut bytes = Vec::with_capacity(2 * (2 * HIDDEN1_DIM + 2 * HIDDEN2_DIM + OUTPUT_DIM));
+    for stage in [
+        &t.hidden1_pre_relu,
+        &t.hidden1_after_relu,
+        &t.hidden2_pre_relu,
+        &t.hidden2_after_relu,
+        &t.output,
+    ] {
+        bytes.extend(encode_le(stage));
+    }
+    hex_blake3(&bytes)
+}
+
 fn hex_blake3(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
+}
+
+/// Input of seeded entry `i` (generator `blake3-i16le-v1`).
+fn seeded_input(i: usize) -> Vec<i16> {
+    let digest = blake3::hash(format!("{SEED}:{i}").as_bytes());
+    let b = digest.as_bytes();
+    (0..INPUT_DIM)
+        .map(|k| i16::from_le_bytes([b[2 * k], b[2 * k + 1]]))
+        .collect()
 }
 
 fn i16_array(v: &Value, len: usize, what: &str) -> Vec<i16> {
@@ -393,8 +441,17 @@ fn read(path: &Path) -> Vec<u8> {
 
 /// Re-run every ground-truth entry through RUMUS and build the
 /// `rumus_corpus.json` payload. Fails on any disagreement with the
-/// ground truth before anything is written.
-fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) -> Value {
+/// ground truth before anything is written. Also runs the seeded input
+/// set (`seeded_entries`), whose outputs `tests/cross_framework_corpus.rs`
+/// checks against `canonical_evaluate`, and records the provenance
+/// block: input set (corpus hash, seed) and a hash over every output.
+fn build_payload(
+    spec: &Spec,
+    spec_hash: &str,
+    truth: &Value,
+    truth_bytes: &[u8],
+    model: &RumusMlp,
+) -> Value {
     if truth["spec_name"].as_str() != Some(spec.spec_name.as_str()) {
         fail(format!(
             "corpus.json spec_name {} != spec {}",
@@ -427,6 +484,8 @@ fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) 
     }
 
     let mut entries = Vec::with_capacity(truth_entries.len());
+    // Every output, in order (entries, then seeded_entries), i16 LE.
+    let mut all_outputs_le = Vec::new();
     for (i, entry) in truth_entries.iter().enumerate() {
         let label = entry["label"]
             .as_str()
@@ -441,7 +500,8 @@ fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) 
             OUTPUT_DIM,
             &format!("corpus.json entry {label} output"),
         );
-        let output = model.forward(&input).output;
+        let trace = model.forward(&input);
+        let output = trace.output.clone();
         if output != truth_output {
             fail(format!(
                 "RUMUS drift on corpus entry {label}: RUMUS produced {output:?}, corpus.json has {truth_output:?}"
@@ -457,15 +517,34 @@ fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) 
                 ));
             }
         }
+        all_outputs_le.extend(encode_le(&output));
         entries.push(json!({
             "label": label,
             "input": input,
             "output": output,
             "input_hash": input_hash,
             "output_hash": output_hash,
+            "trace_blake3": trace_blake3(&trace),
             "notes": entry.get("notes").cloned().unwrap_or_else(|| json!("")),
         }));
     }
+
+    let seeded_entries: Vec<Value> = (0..SEEDED_COUNT)
+        .map(|i| {
+            let input = seeded_input(i);
+            let trace = model.forward(&input);
+            let output = trace.output.clone();
+            all_outputs_le.extend(encode_le(&output));
+            json!({
+                "label": format!("seeded_{i:03}"),
+                "input": input,
+                "output": output,
+                "input_hash": hex_blake3(&encode_le(&input)),
+                "output_hash": hex_blake3(&encode_le(&output)),
+                "trace_blake3": trace_blake3(&trace),
+            })
+        })
+        .collect();
 
     json!({
         "framework": FRAMEWORK,
@@ -481,7 +560,16 @@ fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) 
             "rumus_rounding": FIXED_ROUNDING.as_str(),
             "rumus_overflow": FIXED_OVERFLOW.as_str(),
             "exporter": "tools/halo2_production_mlp_rumus_export",
-            "regen_command": "cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- corpus-regen",
+            "regen_command": REGEN_COMMAND,
+            "input_set": {
+                "corpus": CORPUS_REL,
+                "corpus_blake3": hex_blake3(truth_bytes),
+                "corpus_entries": entries.len(),
+                "seeded_generator": SEEDED_GENERATOR,
+                "seed": SEED,
+                "seeded_count": SEEDED_COUNT,
+            },
+            "outputs_blake3": hex_blake3(&all_outputs_le),
         },
         "spec_name": spec.spec_name,
         "spec_version": spec.spec_version,
@@ -490,8 +578,11 @@ fn build_payload(spec: &Spec, spec_hash: &str, truth: &Value, model: &RumusMlp) 
         "description": "RUMUS corpus: every entry re-computed through rumus::fixed::FixedLinear \
             (i16 x i16 -> i64 accumulation, bias promoted to the scale^2 domain, \
             rumus::fixed::requantize) and rumus::fixed::relu over the production \
-            16 -> 32 -> 16 -> 8 stack, and checked against corpus.json.",
+            16 -> 32 -> 16 -> 8 stack. `entries` are checked against corpus.json; \
+            `seeded_entries` (generator_metadata.input_set) are checked against \
+            canonical_evaluate by tests/cross_framework_corpus.rs.",
         "entries": entries,
+        "seeded_entries": seeded_entries,
     })
 }
 
@@ -523,24 +614,33 @@ fn verify(payload: &Value, corpus_out: &Path) {
             ));
         }
     }
-    let ours = payload["entries"].as_array().expect("payload entries");
-    let theirs = on_disk["entries"]
-        .as_array()
-        .unwrap_or_else(|| fail(format!("{file}: entries is not an array")));
-    if ours.len() != theirs.len() {
-        fail(format!(
-            "{file}: entry count drift: committed {}, ground truth {}",
-            theirs.len(),
-            ours.len()
-        ));
-    }
-    for (i, (t, d)) in ours.iter().zip(theirs).enumerate() {
-        for key in ["label", "input", "output", "input_hash", "output_hash"] {
-            if t[key] != d[key] {
-                fail(format!(
-                    "{file}: entry {i} ({}) {key} drift: committed {}, RUMUS {}",
-                    t["label"], d[key], t[key]
-                ));
+    for list in ["entries", "seeded_entries"] {
+        let ours = payload[list].as_array().expect("payload entry list");
+        let theirs = on_disk[list]
+            .as_array()
+            .unwrap_or_else(|| fail(format!("{file}: {list} is not an array")));
+        if ours.len() != theirs.len() {
+            fail(format!(
+                "{file}: {list} count drift: committed {}, RUMUS run {}",
+                theirs.len(),
+                ours.len()
+            ));
+        }
+        for (i, (t, d)) in ours.iter().zip(theirs).enumerate() {
+            for key in [
+                "label",
+                "input",
+                "output",
+                "input_hash",
+                "output_hash",
+                "trace_blake3",
+            ] {
+                if t[key] != d[key] {
+                    fail(format!(
+                        "{file}: {list}[{i}] ({}) {key} drift: committed {}, RUMUS {}",
+                        t["label"], d[key], t[key]
+                    ));
+                }
             }
         }
     }
@@ -556,8 +656,9 @@ fn verify(payload: &Value, corpus_out: &Path) {
         ));
     }
     println!(
-        "{TOOL} corpus-verify OK ({} entries; byte-identical to corpus-regen output)",
-        ours.len()
+        "{TOOL} corpus-verify OK ({} + {} seeded entries; byte-identical to corpus-regen output)",
+        payload["entries"].as_array().map_or(0, Vec::len),
+        payload["seeded_entries"].as_array().map_or(0, Vec::len),
     );
 }
 
@@ -584,9 +685,10 @@ fn main() {
     let canonical_output = check_canonical(&spec, &model);
     println!("{TOOL}: rumus {RUMUS_VERSION} reproduces canonical_evaluation (all five stages); output = {canonical_output:?}");
 
-    let truth: Value = serde_json::from_slice(&read(&corpus_in))
+    let truth_bytes = read(&corpus_in);
+    let truth: Value = serde_json::from_slice(&truth_bytes)
         .unwrap_or_else(|e| fail(format!("parse {}: {e}", corpus_in.display())));
-    let payload = build_payload(&spec, &spec_hash, &truth, &model);
+    let payload = build_payload(&spec, &spec_hash, &truth, &truth_bytes, &model);
     let n = payload["entries"].as_array().map_or(0, Vec::len);
     println!("{TOOL}: rumus {RUMUS_VERSION} reproduces all {n} corpus.json entries (spec_hash {spec_hash})");
 
@@ -596,7 +698,7 @@ fn main() {
             std::fs::write(&corpus_out, render(&payload))
                 .unwrap_or_else(|e| fail(format!("write {}: {e}", corpus_out.display())));
             println!(
-                "{TOOL} corpus-regen wrote {} ({n} entries)",
+                "{TOOL} corpus-regen wrote {} ({n} + {SEEDED_COUNT} seeded entries)",
                 corpus_out.display()
             );
         }
