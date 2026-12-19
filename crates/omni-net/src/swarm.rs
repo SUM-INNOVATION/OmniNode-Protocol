@@ -1610,6 +1610,11 @@ mod outbound_allow_gate {
     }
 }
 
+/// Issue #158: the same controls on relay and DCUtR paths, with an
+/// in-process relay server.
+#[cfg(test)]
+mod relay_dcutr;
+
 #[cfg(test)]
 mod never_await_invariant {
     use super::*;
