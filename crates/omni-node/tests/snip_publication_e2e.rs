@@ -70,7 +70,7 @@
 //!    order, every shard in the store hashing to its published BLAKE3; on
 //!    Linux, the process's peak resident memory grows by less than half the
 //!    largest shard (8 MiB), after a positive control showing that the probe
-//!    sees a shard-sized allocation;
+//!    sees at least three quarters of a shard-sized allocation;
 //! 2. the chain RPC lost after the first model: one `SetFetchError` naming
 //!    the failing model and the completed one; the completed model's shards
 //!    stay, nothing of the others is in the store; the retry skips the
@@ -1755,38 +1755,86 @@ fn assert_manifests(got: &[ModelManifest], want: &[&Published], manifest_dir: &P
     }
 }
 
-/// This process's resident memory high-water mark, in bytes (Linux; `None`
-/// elsewhere).
-fn peak_rss() -> Option<u64> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let status = std::fs::read_to_string("/proc/self/status").unwrap();
-    let kib: u64 = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmHWM:"))
-        .expect("VmHWM in /proc/self/status")
-        .trim()
-        .trim_end_matches("kB")
-        .trim()
-        .parse()
-        .unwrap();
-    Some(kib * 1024)
+/// The most a set fetch may raise the fetching process's peak resident
+/// memory when its largest shard is `shard` bytes: half the shard. A fetch
+/// that held a shard in memory would break it.
+fn memory_bound(shard: u64) -> u64 {
+    shard / 2
 }
 
-/// Run `f`, and say how far it raised this process's resident high-water
-/// mark: on Linux the mark is first reset to the current resident size
-/// (`5` written to `/proc/self/clear_refs`). `None` elsewhere.
-fn peak_rss_growth<T>(f: impl FnOnce() -> T) -> (T, Option<u64>) {
-    let base = if cfg!(target_os = "linux") {
-        std::fs::write("/proc/self/clear_refs", "5").expect("reset the resident high-water mark");
-        peak_rss()
-    } else {
-        None
-    };
-    let out = f();
-    let growth = base.map(|base| peak_rss().unwrap().saturating_sub(base));
-    (out, growth)
+/// The least growth the positive control accepts from a fresh, touched
+/// allocation of `bytes`: three quarters of it.
+///
+/// Not all of it. Linux's resident-memory counters are approximate (kept per
+/// CPU and folded in batches), and the allocator may hand back a few pages
+/// that are already resident, so the mark can trail a touched allocation by
+/// some pages. A hosted run saw 8,314,880 bytes for 8,388,608, 18 pages
+/// short. Three quarters of a shard is still 1.5 times [`memory_bound`]: a
+/// probe that passes the control reports a shard-sized buffer as breaking
+/// the bound, with a quarter of the shard to spare.
+fn control_minimum(bytes: u64) -> u64 {
+    bytes / 4 * 3
+}
+
+/// A peak-memory probe: `reset` sets the resident high-water mark to the
+/// current resident size, and `peak` reads the mark, in bytes.
+struct PeakProbe {
+    reset: Box<dyn Fn()>,
+    peak: Box<dyn Fn() -> u64>,
+}
+
+impl PeakProbe {
+    /// This process's own mark (Linux: `VmHWM` in `/proc/self/status`, reset
+    /// by writing `5` to `/proc/self/clear_refs`). `None` elsewhere.
+    fn this_process() -> Option<PeakProbe> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        Some(PeakProbe {
+            reset: Box::new(|| {
+                std::fs::write("/proc/self/clear_refs", "5")
+                    .expect("reset the resident high-water mark")
+            }),
+            peak: Box::new(|| {
+                let status = std::fs::read_to_string("/proc/self/status").unwrap();
+                let kib: u64 = status
+                    .lines()
+                    .find_map(|l| l.strip_prefix("VmHWM:"))
+                    .expect("VmHWM in /proc/self/status")
+                    .trim()
+                    .trim_end_matches("kB")
+                    .trim()
+                    .parse()
+                    .unwrap();
+                kib * 1024
+            }),
+        })
+    }
+
+    /// Run `f`, and say how far it raised the mark.
+    fn growth<T>(&self, f: impl FnOnce() -> T) -> (T, u64) {
+        (self.reset)();
+        let base = (self.peak)();
+        let out = f();
+        let grown = (self.peak)().saturating_sub(base);
+        (out, grown)
+    }
+
+    /// The positive control: a fresh, touched allocation of `bytes` must
+    /// raise the mark by at least [`control_minimum`] of it. What the probe
+    /// saw, or why it fails.
+    fn control(&self, bytes: u64) -> Result<u64, String> {
+        let (_, seen) = self.growth(|| std::hint::black_box(vec![1u8; bytes as usize]).len());
+        let minimum = control_minimum(bytes);
+        if seen >= minimum {
+            Ok(seen)
+        } else {
+            Err(format!(
+                "positive control: the probe must see at least {minimum} bytes of a \
+                 {bytes}-byte allocation; it saw {seen}"
+            ))
+        }
+    }
 }
 
 #[test]
@@ -1859,16 +1907,28 @@ fn fetch_set_fetches_a_model_set_from_real_snip_archives_and_verifies_every_shar
     let set = [&gamma, &alpha, &beta];
     let hashes: Vec<&str> = set.iter().map(|m| m.hash()).collect();
 
-    // Positive control: the probe sees a shard-sized allocation.
-    let (_, control) = peak_rss_growth(|| std::hint::black_box(vec![1u8; largest as usize]).len());
-    if let Some(control) = control {
-        assert!(
-            control >= largest,
-            "the probe must see a {largest}-byte allocation; it saw {control}"
+    // Positive control first: the probe must see most of a shard-sized
+    // allocation, well over the bound the fetch is held to (see
+    // `control_minimum`).
+    let bound = memory_bound(largest);
+    let probe = PeakProbe::this_process();
+    let control = probe.as_ref().map(|probe| {
+        let seen = probe.control(largest).unwrap_or_else(|e| panic!("{e}"));
+        eprintln!(
+            "[e2e #132] 1. positive control: a {largest}-byte allocation raised the peak \
+             resident memory by {seen} bytes (minimum {}, above the bound {bound})",
+            control_minimum(largest)
         );
-    }
-    let ((result, steps), growth) =
-        peak_rss_growth(|| fetch_models(&store, &fetcher, &registry, &manifests, &hashes, |_| {}));
+        seen
+    });
+    let fetch = || fetch_models(&store, &fetcher, &registry, &manifests, &hashes, |_| {});
+    let ((result, steps), growth) = match &probe {
+        Some(probe) => {
+            let (out, grown) = probe.growth(fetch);
+            (out, Some(grown))
+        }
+        None => (fetch(), None),
+    };
     let fetched = result.unwrap_or_else(|e| panic!("fetch_set: {e} ({e:?})"));
     let mut want = vec![Step::Resolved(3)];
     for (i, m) in set.iter().enumerate() {
@@ -1892,14 +1952,13 @@ fn fetch_set_fetches_a_model_set_from_real_snip_archives_and_verifies_every_shar
     match (control, growth) {
         (Some(control), Some(growth)) => {
             assert!(
-                growth < largest / 2,
+                growth < bound,
                 "fetching a set with a {largest}-byte shard raised the peak resident memory \
-                 by {growth} bytes"
+                 by {growth} bytes (bound {bound})"
             );
             eprintln!(
                 "[e2e #132] 1. streaming: largest shard {largest} bytes; peak resident memory \
-                 +{growth} bytes during fetch_set (bound {}; positive control +{control})",
-                largest / 2
+                 +{growth} bytes during fetch_set (bound {bound}; positive control +{control})"
             );
         }
         _ => eprintln!("[e2e #132] 1. streaming: peak resident memory not measured (Linux only)"),
@@ -2173,14 +2232,54 @@ fn the_sum_node_wrapper_gives_snip_v2_cli_its_own_store() {
 }
 
 #[test]
-fn the_peak_memory_probe_sees_an_allocation_on_linux() {
-    let n = 8 * MIB;
-    let (_, growth) = peak_rss_growth(|| std::hint::black_box(vec![1u8; n as usize]).len());
-    if cfg!(target_os = "linux") {
-        assert!(growth.unwrap() >= n, "{growth:?}");
-    } else {
-        assert_eq!(growth, None);
+fn the_peak_memory_probe_passes_its_positive_control_on_linux() {
+    let shard = 8 * MIB;
+    let probe = PeakProbe::this_process();
+    assert_eq!(
+        probe.is_some(),
+        cfg!(target_os = "linux"),
+        "a probe on Linux, and only there"
+    );
+    if let Some(probe) = probe {
+        let seen = probe.control(shard).unwrap_or_else(|e| panic!("{e}"));
+        assert!(seen > memory_bound(shard), "{seen}");
     }
+}
+
+/// A probe whose mark reads 64 MiB, then 64 MiB + `seen` on every later
+/// read: it reports `seen` bytes of growth for whatever it measures.
+fn scripted_probe(seen: u64) -> PeakProbe {
+    let reads = std::cell::Cell::new(0u32);
+    PeakProbe {
+        reset: Box::new(|| {}),
+        peak: Box::new(move || {
+            let n = reads.get();
+            reads.set(n + 1);
+            if n == 0 { 64 * MIB } else { 64 * MIB + seen }
+        }),
+    }
+}
+
+#[test]
+fn a_broken_peak_memory_probe_fails_the_positive_control() {
+    let shard = 8 * MIB;
+    let minimum = control_minimum(shard);
+    // A probe that reads a constant sees no growth at all.
+    let constant = PeakProbe {
+        reset: Box::new(|| {}),
+        peak: Box::new(|| 64 * MIB),
+    };
+    assert!(constant.control(shard).is_err());
+    // One that sees less than three quarters of the allocation fails, at the
+    // bound or just under the minimum; the minimum itself, and what a hosted
+    // runner saw for 8 MiB (18 pages short), pass.
+    assert!(scripted_probe(0).control(shard).is_err());
+    assert!(scripted_probe(memory_bound(shard)).control(shard).is_err());
+    assert!(scripted_probe(minimum - 1).control(shard).is_err());
+    assert_eq!(scripted_probe(minimum).control(shard), Ok(minimum));
+    assert_eq!(scripted_probe(8_314_880).control(shard), Ok(8_314_880));
+    // The control's minimum stays clear of the bound the fetch is held to.
+    assert_eq!((minimum, memory_bound(shard)), (6 * MIB, 4 * MIB));
 }
 
 #[test]
