@@ -194,6 +194,17 @@ fresh; awk '
 ' "$WORK/t/Cargo.lock" > "$WORK/t/Cargo.lock.new" && mv "$WORK/t/Cargo.lock.new" "$WORK/t/Cargo.lock"
 expect fail "4.1.3 comes from a git source (a [patch]) without the reviewed checksum" "curve25519-dalek 4.1.3 () in Cargo.lock is neither"
 
+# --- Fail closed: a check whose command crashes must fail the guard. ---
+
+# A grep that dies of SIGSEGV whenever its arguments include the backend/CPU
+# flag tokens, as a forked child of macOS /bin/dash has been seen to do. On
+# this clean tree the guard must fail, not read the crash as "no match".
+REAL_GREP="$(command -v grep)"
+fresh; mkdir -p "$WORK/shim"
+printf '#!/bin/sh\ncase "$*" in *target-cpu*) kill -SEGV $$ ;; esac\nexec "%s" "$@"\n' "$REAL_GREP" > "$WORK/shim/grep"
+chmod +x "$WORK/shim/grep"
+expect fail "a flag check's grep crashes (fault injected)" "grep failed (status" PATH="$WORK/shim:$PATH"
+
 if [ "$failures" -ne 0 ]; then
   echo "curve25519-dalek exception guard self-test: $failures of $n case(s) failed"
   exit 1

@@ -60,7 +60,9 @@
 # Cargo.lock holds no curve25519-dalek below 5.1.0 (sumchain-crypto and
 # sumchain-primitives on curve25519-dalek >= 5.1).
 #
-# POSIX sh (dash, BusyBox); needs awk, find, grep, sed, tr and rustc.
+# Fail closed: every external command's exit status is checked, so an error
+# or a crashed child fails the guard instead of reading as "nothing found".
+# POSIX sh (dash, BusyBox); needs awk, env, find, grep, rm, sed and rustc.
 # Run: sh scripts/check-curve25519-dalek-exception.sh
 # CURVE_GUARD_ROOT=<dir> checks another tree (used by the self-test).
 set -u
@@ -125,17 +127,64 @@ failures=0
 fail() { echo "::error::$ADV guard: $1"; failures=$((failures + 1)); }
 ok() { echo "ok - $1"; }
 TMP="${TMPDIR:-/tmp}/curve-guard.$$"
-trap 'rm -f "$TMP.cfg" "$TMP.files"' EXIT
+trap 'rm -f "$TMP".*' EXIT
 trap 'exit 1' INT TERM
+NL='
+'
 
-# The file without its comment lines (first non-blank character '#').
-code_of() { grep -v '^[[:space:]]*#' "$1"; }
+# Fail closed. Every external command below runs as a simple command (no
+# pipelines, no `|| true`) and its exit status is checked: a command that
+# errors, or a forked child that crashes before exec (seen with macOS
+# /bin/dash, about one pipeline in a thousand), fails the guard instead of
+# reading as "nothing found". Loops read temporary files in the current
+# shell, so no failure is counted in a subshell and lost.
+
+# code_to <file> <out>: <file> without its comment lines (first non-blank
+# character '#') into <out>. Fails the guard on any grep error.
+code_to() {
+  grep -v '^[[:space:]]*#' "$1" > "$2"; s=$?
+  [ "$s" -le 1 ] && return 0
+  fail "reading $1 failed (grep status $s)"; return 1
+}
+
+# scan <ERE> <file>: 0, with the matching code lines in SCAN, if the ERE
+# matches a code line of <file>; 1 if none does; 2 after failing the guard
+# on any error.
+scan() {
+  SCAN=""
+  code_to "$2" "$TMP.code" || return 2
+  SCAN="$(grep -En -- "$1" "$TMP.code")"; s=$?
+  case $s in 0|1) return "$s" ;; esac
+  fail "grep failed (status $s) scanning $2"; return 2
+}
+
+# re <ERE> <string>: 0 if the string matches, 1 if not, 2 after failing the
+# guard on any error.
+re() {
+  printf '%s\n' "$2" > "$TMP.str" || { fail "cannot write $TMP.str"; return 2; }
+  grep -Eq -- "$1" "$TMP.str"; s=$?
+  case $s in 0|1) return "$s" ;; esac
+  fail "grep failed (status $s) matching \"$2\""; return 2
+}
+
+# The first three lines of SCAN on one line.
+first3() {
+  printf '%s\n' "$1" > "$TMP.hits"
+  _o=""; _i=0
+  while IFS= read -r _l && [ "$_i" -lt 3 ]; do _o="$_o$_l "; _i=$((_i + 1)); done < "$TMP.hits"
+  printf '%s' "$_o"
+}
 
 # Is the advisory listed as an ignore entry (a quoted string on its own line)?
-ignored_in() { grep -Eq "^[[:space:]]*\"$ADV\",?[[:space:]]*(#.*)?\$" "$1" 2>/dev/null; }
+# A grep error counts as "not listed", which fails the guard.
+ignored_in() { [ -f "$1" ] && grep -Eq "^[[:space:]]*\"$ADV\",?[[:space:]]*(#.*)?\$" "$1"; }
 
-# Is $1 one of the newline-separated paths in $2?
-listed_in() { printf '%s\n' "$2" | grep -Fxq -- "$1"; }
+# Is $1 one of the whitespace-separated paths in $2? (No external command.)
+listed_in() { for _p in $2; do [ "$_p" = "$1" ] && return 0; done; return 1; }
+
+# The value of the environment variable named $1 (no external command; $1 is
+# a fixed name or matched [A-Za-z0-9_]+ below).
+envval() { eval "val=\${$1-}"; }
 
 # ver_ge A B: release version A >= B (numeric major.minor.patch).
 ver_ge() {
@@ -145,43 +194,54 @@ ver_ge() {
     exit 0 }'
 }
 
-# Every toolchain a file selects on a command line, one per line: the word
-# after `cargo +`, `rustc +`, `rustup toolchain install` / `rustup install`
-# (each name up to the first option), `rustup run` and `--toolchain`.
-cli_toolchains() {
-  code_of "$1" | tr -d "\"'" | awk '{
+# toolchains_to <code-file> <out>: every toolchain the code lines name, one
+# per line, as "I <name>" (installed: `toolchain:` and `--default-toolchain`)
+# or "S <name>" (selected on a command line: `cargo +<t>`, `rustc +<t>`,
+# `rustup toolchain install <t>`, `rustup install <t>`, `rustup run <t>`,
+# `--toolchain <t>`). Quotes are dropped.
+toolchains_to() {
+  awk '{
+    gsub(/["\047]/, "")
+    if (match($0, /^[[:space:]]*toolchain:[[:space:]]*/)) {
+      v = substr($0, RSTART + RLENGTH); sub(/[[:space:]#].*$/, "", v); print "I " v
+    }
+    if (match($0, /--default-toolchain[[:space:]=]*/)) {
+      v = substr($0, RSTART + RLENGTH); sub(/[[:space:]].*$/, "", v); print "I " v
+    }
     for (i = 1; i <= NF; i++) {
       w = $i; sub(/^[$(`]+/, "", w)
-      if ((w == "cargo" || w == "rustc") && substr($(i + 1), 1, 1) == "+") print substr($(i + 1), 2)
+      if ((w == "cargo" || w == "rustc") && substr($(i + 1), 1, 1) == "+") print "S " substr($(i + 1), 2)
       if (w == "rustup" && $(i + 1) == "toolchain" && $(i + 2) == "install") {
-        for (j = i + 3; j <= NF && substr($j, 1, 1) != "-" && $j != "\\" && $j != "&&" && $j != ";"; j++) print $j
+        for (j = i + 3; j <= NF && substr($j, 1, 1) != "-" && $j != "\\" && $j != "&&" && $j != ";"; j++) print "S " $j
       }
       if (w == "rustup" && $(i + 1) == "install") {
-        for (j = i + 2; j <= NF && substr($j, 1, 1) != "-" && $j != "\\" && $j != "&&" && $j != ";"; j++) print $j
+        for (j = i + 2; j <= NF && substr($j, 1, 1) != "-" && $j != "\\" && $j != "&&" && $j != ";"; j++) print "S " $j
       }
-      if (w == "rustup" && $(i + 1) == "run") print $(i + 2)
-      if ($i == "--toolchain") print $(i + 1)
-      if (substr($i, 1, 12) == "--toolchain=") print substr($i, 13)
+      if (w == "rustup" && $(i + 1) == "run") print "S " $(i + 2)
+      if ($i == "--toolchain") print "S " $(i + 1)
+      if (substr($i, 1, 12) == "--toolchain=") print "S " substr($i, 13)
     }
-  }'
+  }' "$1" > "$2"
 }
 
-# Every cargo configuration file cargo reads for a build in this tree:
-# .cargo/config and .cargo/config.toml here and in each parent directory,
-# then in CARGO_HOME (default $HOME/.cargo). One path per line.
+# Every cargo configuration file cargo reads for a build in this tree, into
+# $TMP.cfglist: .cargo/config and .cargo/config.toml here and in each parent
+# directory, then in CARGO_HOME (default $HOME/.cargo). No external command.
 cargo_config_files() {
+  : > "$TMP.cfglist" || return 1
   d="$ROOT"
   while :; do
     for f in "$d/.cargo/config" "$d/.cargo/config.toml"; do
-      [ -f "$f" ] && printf '%s\n' "$f"
+      [ -f "$f" ] && printf '%s\n' "$f" >> "$TMP.cfglist"
     done
     [ "$d" = / ] && break
-    d="$(dirname "$d")"
+    d="${d%/*}"; [ -n "$d" ] || d=/
   done
   h="${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}"
   for f in "$h/config" "$h/config.toml"; do
-    [ -f "$f" ] && printf '%s\n' "$f"
+    [ -f "$f" ] && printf '%s\n' "$f" >> "$TMP.cfglist"
   done
+  return 0
 }
 
 [ -f "$LOCK" ] || { echo "::error::$ADV guard: $LOCK missing in $ROOT"; exit 1; }
@@ -197,39 +257,48 @@ if [ -f "$DENY" ] && ! ignored_in "$DENY"; then
 fi
 
 # (2) every copy is patched or the reviewed 4.1.3, and the reviewed copy exists.
-copies="$(awk '
+awk '
   function emit() { if (name == "curve25519-dalek") print version " " checksum }
   /^\[\[package\]\]$/ { emit(); name = ""; version = ""; checksum = ""; next }
   /^name = "/     { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name); next }
   /^version = "/  { version = $0; sub(/^version = "/, "", version); sub(/"$/, "", version); next }
   /^checksum = "/ { checksum = $0; sub(/^checksum = "/, "", checksum); sub(/"$/, "", checksum); next }
   END { emit() }
-' "$LOCK")"
+' "$LOCK" > "$TMP.copies"
+s=$?; [ "$s" -eq 0 ] || fail "reading $LOCK failed (awk status $s)"
 reviewed=0
-for c in $(printf '%s\n' "$copies" | tr ' ' '@'); do
-  v="${c%%@*}"; sum="${c#*@}"
-  [ "$sum" = "$c" ] && sum=""
+while read -r v sum; do
   if [ "$v" = "$REVIEWED_VERSION" ] && [ "$sum" = "$REVIEWED_CHECKSUM" ]; then
     reviewed=1
     ok "curve25519-dalek $v in $LOCK is the reviewed copy (checksum pinned)"
-  elif printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' && ver_ge "$v" 5.1.0; then
-    ok "curve25519-dalek $v in $LOCK is patched (>= 5.1.0)"
   else
-    fail "curve25519-dalek $v ($sum) in $LOCK is neither patched (>= 5.1.0) nor the reviewed $REVIEWED_VERSION ($REVIEWED_CHECKSUM); re-review $ADV"
+    re '^[0-9]+\.[0-9]+\.[0-9]+$' "$v"; rv=$?
+    if [ "$rv" -eq 0 ] && ver_ge "$v" 5.1.0; then
+      ok "curve25519-dalek $v in $LOCK is patched (>= 5.1.0)"
+    else
+      fail "curve25519-dalek $v ($sum) in $LOCK is neither patched (>= 5.1.0) nor the reviewed $REVIEWED_VERSION ($REVIEWED_CHECKSUM); re-review $ADV"
+    fi
   fi
-done
+done < "$TMP.copies"
 if [ "$reviewed" = 0 ]; then
   fail "the reviewed curve25519-dalek $REVIEWED_VERSION has left $LOCK; remove the $ADV exception, this guard, its self-test and their CI steps"
 fi
 
 # (3) the stable channel, and a stable rustc on PATH.
 channel="$(awk -F'"' '/^[[:space:]]*channel[[:space:]]*=/ {print $2; exit}' "$TOOLCHAIN_FILE" 2>/dev/null)"
-if printf '%s' "$channel" | grep -Eq "$STABLE_NAME"; then
+re "$STABLE_NAME" "$channel"; rv=$?
+if [ "$rv" -eq 0 ]; then
   ok "$TOOLCHAIN_FILE selects stable (\"$channel\")"
   if vv="$(rustc -vV 2>/dev/null)"; then
-    release="$(printf '%s\n' "$vv" | sed -n 's/^release: //p')"
-    first="$(printf '%s\n' "$vv" | head -n1)"
-    if printf '%s' "$release" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' && ! printf '%s' "$first" | grep -Eq 'nightly|beta|dev'; then
+    first="${vv%%"$NL"*}"
+    release=""
+    printf '%s\n' "$vv" > "$TMP.rustc"
+    while IFS= read -r l; do
+      case $l in "release: "*) release="${l#release: }" ;; esac
+    done < "$TMP.rustc"
+    re '^[0-9]+\.[0-9]+\.[0-9]+$' "$release"; r1=$?
+    re 'nightly|beta|dev' "$first"; r2=$?
+    if [ "$r1" -eq 0 ] && [ "$r2" -eq 1 ]; then
       ok "rustc on PATH is a stable release ($first)"
     else
       fail "rustc on PATH is \"$first\" (release \"$release\"), not a stable release"
@@ -237,47 +306,47 @@ if printf '%s' "$channel" | grep -Eq "$STABLE_NAME"; then
   else
     fail "cannot run rustc to confirm a stable toolchain"
   fi
-else
+elif [ "$rv" -eq 1 ]; then
   fail "$TOOLCHAIN_FILE channel is \"$channel\", not stable"
 fi
 
 # (4, 7) cargo compiles with that rustc, and nothing unlocks nightly-only code.
 before=$failures
 for var in RUSTC CARGO_BUILD_RUSTC RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER RUSTC_BOOTSTRAP; do
-  val="$(printenv "$var" 2>/dev/null || true)"
+  envval "$var"
   [ -z "$val" ] || fail "$var is set ($val); cargo would compile with it instead of the stable rustc checked above"
 done
 [ "$failures" = "$before" ] && ok "no RUSTC, CARGO_BUILD_RUSTC, rustc wrapper or RUSTC_BOOTSTRAP is set in this environment"
 
 # (4, 5, 7) every cargo configuration file cargo reads for this tree.
-configs="$(cargo_config_files)"
+before=$failures
+cargo_config_files || fail "cannot list the cargo configuration files"
+configs=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  configs="$configs$f "
+  if scan "$CONFIG_COMPILER_KEYS" "$f"; then fail "$f sets the compiler cargo uses: $(first3 "$SCAN")"; fi
+  if scan "rustflags|$FLAG_TOKENS" "$f"; then fail "$f sets compiler flags: $(first3 "$SCAN")"; fi
+  if scan "RUSTC_BOOTSTRAP|nightly" "$f"; then fail "$f sets RUSTC_BOOTSTRAP or a nightly cfg: $(first3 "$SCAN")"; fi
+done < "$TMP.cfglist"
 if [ -z "$configs" ]; then
   ok "no cargo configuration file applies to this tree"
-fi
-printf '%s\n' "$configs" | while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  hits="$(code_of "$f" | grep -En "$CONFIG_COMPILER_KEYS" || true)"
-  [ -z "$hits" ] || echo "::error::$ADV guard: $f sets the compiler cargo uses: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-  hits="$(code_of "$f" | grep -En "rustflags|$FLAG_TOKENS" || true)"
-  [ -z "$hits" ] || echo "::error::$ADV guard: $f sets compiler flags: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-  hits="$(code_of "$f" | grep -En "RUSTC_BOOTSTRAP|nightly" || true)"
-  [ -z "$hits" ] || echo "::error::$ADV guard: $f sets RUSTC_BOOTSTRAP or a nightly cfg: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-done > "$TMP.cfg"
-n_cfg="$(grep -c '^::error::' "$TMP.cfg" || true)"
-cat "$TMP.cfg"
-failures=$((failures + n_cfg))
-if [ -n "$configs" ] && [ "$n_cfg" = 0 ]; then
-  ok "the cargo configuration files for this tree ($(printf '%s' "$configs" | tr '\n' ' ')) set no compiler, rustc wrapper, rustflags, backend cfg, target-cpu, target feature or RUSTC_BOOTSTRAP"
+elif [ "$failures" = "$before" ]; then
+  ok "the cargo configuration files for this tree (${configs% }) set no compiler, rustc wrapper, rustflags, backend cfg, target-cpu, target feature or RUSTC_BOOTSTRAP"
 fi
 
 # (5, 7) no backend, CPU, target-feature or nightly flag in any *RUSTFLAGS variable.
 before=$failures
-for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS $(env | sed -n 's/^\([A-Za-z0-9_]*RUSTFLAGS\)=.*/\1/p'); do
-  val="$(printenv "$var" 2>/dev/null || true)"
-  if printf '%s' "$val" | grep -Eq "$FLAG_TOKENS|nightly"; then
-    fail "$var in this environment sets a backend cfg, target-cpu, target feature or nightly cfg: $val"
-  fi
-done
+env > "$TMP.env"; s=$?
+[ "$s" -eq 0 ] || fail "cannot list the environment (env status $s)"
+sed -n 's/^\([A-Za-z0-9_]*RUSTFLAGS\)=.*/\1/p' "$TMP.env" > "$TMP.vars"; s=$?
+[ "$s" -eq 0 ] || fail "cannot read the environment list (sed status $s)"
+for var in RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS; do printf '%s\n' "$var" >> "$TMP.vars"; done
+while read -r var; do
+  case $var in *[!A-Za-z0-9_]*|'') continue ;; esac
+  envval "$var"
+  if re "$FLAG_TOKENS|nightly" "$val"; then fail "$var in this environment sets a backend cfg, target-cpu, target feature or nightly cfg: $val"; fi
+done < "$TMP.vars"
 [ "$failures" = "$before" ] && ok "no RUSTFLAGS variable in this environment sets a backend cfg, target-cpu, target feature or nightly cfg"
 
 # (4-8) the build paths: no compiler override, no flag override, stable toolchains only.
@@ -287,20 +356,22 @@ for f in $BUILD_PATHS; do
     fail "build path $f is missing; re-review the list in this script"
     continue
   fi
-  hits="$(code_of "$f" | grep -En -- "$COMPILER_TOKENS" || true)"
-  [ -z "$hits" ] || fail "$f names a compiler override or RUSTC_BOOTSTRAP: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-  hits="$(code_of "$f" | grep -En "$FLAG_TOKENS" || true)"
-  [ -z "$hits" ] || fail "$f sets a backend cfg, target-cpu or target feature: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-  hits="$(code_of "$f" | grep -En "$TOOLCHAIN_TOKENS" || true)"
-  [ -z "$hits" ] || fail "$f names a non-stable toolchain: $(printf '%s' "$hits" | head -n3 | tr '\n' ' ')"
-  for t in $(code_of "$f" | sed -n \
-      -e 's/^[[:space:]]*toolchain:[[:space:]]*\([^[:space:]#]*\).*$/\1/p' \
-      -e 's/.*--default-toolchain[[:space:]=]*\([^[:space:]]*\).*$/\1/p' | tr -d "\"'"); do
-    printf '%s' "$t" | grep -Eq "$STABLE_NAME" || fail "$f installs toolchain \"$t\", not stable or a release number"
-  done
-  for t in $(cli_toolchains "$f"); do
-    printf '%s' "$t" | grep -Eq "$STABLE_NAME" || fail "$f selects toolchain \"$t\" on a command line, not stable or a release number"
-  done
+  if scan "$COMPILER_TOKENS" "$f"; then fail "$f names a compiler override or RUSTC_BOOTSTRAP: $(first3 "$SCAN")"; fi
+  if scan "$FLAG_TOKENS" "$f"; then fail "$f sets a backend cfg, target-cpu or target feature: $(first3 "$SCAN")"; fi
+  if scan "$TOOLCHAIN_TOKENS" "$f"; then fail "$f names a non-stable toolchain: $(first3 "$SCAN")"; fi
+  if code_to "$f" "$TMP.code"; then
+    toolchains_to "$TMP.code" "$TMP.tc"; s=$?
+    [ "$s" -eq 0 ] || fail "reading the toolchains of $f failed (awk status $s)"
+    while read -r kind t; do
+      re "$STABLE_NAME" "$t"
+      [ "$?" -eq 1 ] || continue
+      if [ "$kind" = I ]; then
+        fail "$f installs toolchain \"$t\", not stable or a release number"
+      else
+        fail "$f selects toolchain \"$t\" on a command line, not stable or a release number"
+      fi
+    done < "$TMP.tc"
+  fi
 done
 [ "$failures" = "$before" ] && ok "the build paths name no compiler override or RUSTC_BOOTSTRAP, set no backend cfg, target-cpu or target feature, and select only stable toolchains"
 
@@ -309,8 +380,8 @@ before=$failures
 for f in $NON_BUILD_PATHS; do
   if [ ! -f "$f" ]; then
     fail "non-build path $f is missing; re-review the list in this script"
-  elif code_of "$f" | grep -Eq "$INVOKES"; then
-    fail "$f is listed as compiling nothing but invokes cargo, rustc, rustup or maturin; move it to BUILD_PATHS"
+  else
+    if scan "$INVOKES" "$f"; then fail "$f is listed as compiling nothing but invokes cargo, rustc, rustup or maturin; move it to BUILD_PATHS"; fi
   fi
 done
 for f in .github/workflows/*.yml .github/workflows/*.yaml; do
@@ -322,13 +393,12 @@ find . \( -name .git -o -name target -o -name node_modules -o -name '.venv*' -o 
   \( -name '*.sh' -o -name '*.bash' -o -name Makefile -o -name makefile -o -name GNUmakefile -o -name '*.mk' \
      -o -name 'Dockerfile*' -o -name '*.Dockerfile' -o -name '*.dockerfile' -o -name 'Containerfile*' \
      -o -name justfile -o -name Justfile -o -name .justfile -o -name pyproject.toml \) -print > "$TMP.files"
+s=$?; [ "$s" -eq 0 ] || fail "listing the tree's scripts failed (find status $s)"
 while IFS= read -r f; do
   f="${f#./}"
   listed_in "$f" "$SELF_PATHS" && continue
   listed_in "$f" "$BUILD_PATHS" && continue
-  if code_of "$f" | grep -Eq "$INVOKES"; then
-    fail "$f invokes cargo, rustc, rustup or maturin but is not in BUILD_PATHS; review it and list it"
-  fi
+  if scan "$INVOKES" "$f"; then fail "$f invokes cargo, rustc, rustup or maturin but is not in BUILD_PATHS; review it and list it"; fi
 done < "$TMP.files"
 [ "$failures" = "$before" ] && ok "every workflow is reviewed, and every script, Makefile, Dockerfile, justfile or pyproject.toml that invokes cargo, rustc, rustup or maturin is in BUILD_PATHS"
 
