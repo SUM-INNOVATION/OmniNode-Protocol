@@ -89,8 +89,15 @@ REVIEWED_CHECKSUM=97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2
 #                             builds the pinned sum-chain and SNIP checkouts
 #                             with their own lockfiles and toolchains
 #   r0-zkvm-bench.yml         tools/r0-zkvm-bench (own lockfile, 1.87.0)
+#   hosted-netns-routing.yml  omni-node (default features) for the #158
+#                             acceptance runs, through
+#                             scripts/acceptance/cargo-exe.sh; it does not
+#                             contain curve25519-dalek 4.1.3, and the
+#                             executable is a workflow artifact, not a release
 #   pyproject.toml            maturin's build of omni-bridge
 #   scripts/acceptance/*.sh   cargo builds of omni-contributor / omni-node
+#                             (cargo-exe.sh runs the cargo command its caller
+#                             gives it: the workflow's omni-node build)
 #   scripts/preflight-pyo3.sh cargo test -p omni-bridge
 #   tools/r0-zkvm-bench/scripts/check_no_prod_dep.sh  cargo metadata only
 BUILD_PATHS=".github/workflows/ci.yml
@@ -98,7 +105,9 @@ BUILD_PATHS=".github/workflows/ci.yml
 .github/workflows/snip-publication-e2e.yml
 .github/workflows/r0-zkvm-bench.yml
 .github/workflows/production-mlp-exporters.yml
+.github/workflows/hosted-netns-routing.yml
 pyproject.toml
+scripts/acceptance/cargo-exe.sh
 scripts/acceptance/result-delivery.sh
 scripts/acceptance/routing-controls.sh
 scripts/preflight-pyo3.sh
