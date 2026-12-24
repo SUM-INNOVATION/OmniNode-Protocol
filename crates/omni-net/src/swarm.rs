@@ -771,10 +771,13 @@ impl OmniSwarm {
                         .add_address(&peer_id, addr.clone());
                 }
 
-                // [Fix #2] Register the observed address as a local external
-                // address candidate so AutoNAT and relay circuits use the
-                // correct public-facing address.
-                self.inner.add_external_address(info.observed_addr.clone());
+                // The address this peer observed for us is a candidate, not a
+                // confirmed external address. Identify itself reports it to
+                // every behaviour as one (`NewExternalAddrCandidate`): DCUtR
+                // offers it for an upgrade and AutoNAT probes it. AutoNAT
+                // confirms it (`ExternalAddrConfirmed`) once a dial-back
+                // succeeds, and only then is it advertised to other peers. One
+                // peer's report is not confirmation.
 
                 // If the peer supports the relay protocol, track it as a
                 // candidate relay for NAT traversal.
@@ -1609,6 +1612,10 @@ mod outbound_allow_gate {
         assert!(!node(&[]).mdns_enabled());
     }
 }
+
+/// Observed addresses are candidates until corroborated.
+#[cfg(test)]
+mod observed_address;
 
 #[cfg(test)]
 mod never_await_invariant {
