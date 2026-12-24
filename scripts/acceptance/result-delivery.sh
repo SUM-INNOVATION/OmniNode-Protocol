@@ -176,7 +176,14 @@ if [ "$MODE" = watcher ]; then
 fi
 # A run with no receipt and no disconnect is lost once its deadline has passed.
 MAX_RUN_SECS=$RUN_DEADLINE_SECS
-CONNECT_TIMEOUT_SECS=$RUN_DEADLINE_SECS
+# The contributor's connect phase and its probe phase each get
+# CONNECT_TIMEOUT_SECS. Both must end before the process deadline, so that a
+# run that stalls fails in its own phase, with a message naming it ("not
+# connected to every watcher" or "not every watcher acked a probe"), rather
+# than at the deadline with no indication of where it stopped:
+#   2 x connect timeout + settle + drain + 5 s (startup, the job, exit) <= run deadline.
+CONNECT_TIMEOUT_SECS=$(( (RUN_DEADLINE_SECS * 1000 - SETTLE_MS - PROPAGATION_WAIT_MS - 5000) / 2000 ))
+[ "$CONNECT_TIMEOUT_SECS" -ge 5 ] || CONNECT_TIMEOUT_SECS=5
 
 # loopback mode is local by definition: keep every OmniNet dial on loopback.
 if [ "$MODE" = loopback ] && [ -z "$OUTBOUND_ALLOW_SET" ]; then
@@ -189,12 +196,12 @@ locate_test_bin() {
     [ -x "$TEST_BIN" ] || die "--test-bin $TEST_BIN is not executable"
     return
   fi
-  local log
-  log=$(cd "$REPO" && cargo test --locked -p omni-contributor --features network \
-          --test watch_network_jobs_exit_delivery --no-run 2>&1) || { echo "$log" >&2; die "cargo build failed"; }
-  TEST_BIN=$(printf '%s\n' "$log" | sed -n 's/.*Executable .*watch_network_jobs_exit_delivery.rs (\(.*\))$/\1/p' | tail -1)
-  [ -n "$TEST_BIN" ] || { echo "$log" >&2; die "could not find the test executable in cargo's output"; }
-  case "$TEST_BIN" in /*) ;; *) TEST_BIN="$REPO/$TEST_BIN" ;; esac
+  # The path comes from cargo's JSON output (cargo-exe.sh), not from its
+  # "Executable" line, whose colour and directory layout vary.
+  TEST_BIN=$("$REPO/scripts/acceptance/cargo-exe.sh" build --name watch_network_jobs_exit_delivery --kind test -- \
+               test --locked -p omni-contributor --features network \
+               --test watch_network_jobs_exit_delivery --no-run) \
+    || die "could not build or locate the test executable (see above)"
 }
 
 locate_test_bin
@@ -231,7 +238,7 @@ STARTED_EPOCH=$(date +%s)
   echo "advertise_ip=$ADVERTISE_IP watcher_addrs=$WATCHER_ADDRS outbound_allow=$OUTBOUND_ALLOW identity_file=$IDENTITY_FILE"
   echo "link_delay_ms=$LINK_DELAY_MS link_jitter_ms=$LINK_JITTER_MS link_loss_pct=$LINK_LOSS_PCT link_seed=$LINK_SEED"
   echo "proxy_listen=$PROXY_LISTEN proxy_upstream=$PROXY_UPSTREAM receipt_timeout_ms=$RECEIPT_TIMEOUT_MS"
-  echo "expected_run_ms=$EXPECTED_RUN_MS run_deadline_secs=$RUN_DEADLINE_SECS session_deadline_secs=$SESSION_DEADLINE_SECS idle_timeout_secs=$IDLE_TIMEOUT_SECS"
+  echo "expected_run_ms=$EXPECTED_RUN_MS run_deadline_secs=$RUN_DEADLINE_SECS connect_timeout_secs=$CONNECT_TIMEOUT_SECS session_deadline_secs=$SESSION_DEADLINE_SECS idle_timeout_secs=$IDLE_TIMEOUT_SECS"
 } > "$OUT/session.env"
 
 export RUST_LOG=${RUST_LOG:-warn}
