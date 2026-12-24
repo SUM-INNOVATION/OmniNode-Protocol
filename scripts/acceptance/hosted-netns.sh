@@ -29,6 +29,13 @@
 #   --loss-levels LIST   1,5           row 3 loss percentages, each direction
 #   --long-drain-ms N    1000          row 3x drain (--propagation-wait-ms)
 #   --long-drain-loss-levels LIST 5    row 3x loss percentages
+#   --exit-status MODE   verdict       verdict: exit 0 only if RESULT=PASS.
+#                                      adopted-limit: exit 0 only if every row PASSes,
+#                                      except a --recorded-limit row that FAILs by
+#                                      delivery loss alone (the adopted 200 ms limit).
+#                                      Any other FAIL, a setup failure or VOID on any
+#                                      row, INCONCLUSIVE, SKIPPED or missing statistics
+#                                      exits 1. Verdicts and statistics are unchanged.
 #   --recorded-limit LIST row3-loss5   rows whose delivery loss is a recorded, measured
 #                                      limit: still FAIL, labelled as such, and named
 #                                      in the summary's OVERALL line
@@ -71,7 +78,7 @@ esac
 
 TEST_BIN=""; OMNI_NODE=""; OUT=""; PREFIX=omni; RUN_USER=""
 ROWS="1 2 3 3x 4"; RUNS=20; PWAIT=200; DELAY_MS=150; JITTER_MS=20; LOSS_LEVELS="1 5"
-LONG_DRAIN_MS=1000; LONG_LOSS_LEVELS="5"; RECORDED_LIMIT="row3-loss5"
+LONG_DRAIN_MS=1000; LONG_LOSS_LEVELS="5"; RECORDED_LIMIT="row3-loss5"; EXIT_STATUS=verdict
 SESSION=s1; NETEM=1; STEPS="1 2 3 4"; OBSERVE=30; CONTROL_SESSIONS=5
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -97,6 +104,7 @@ while [ $# -gt 0 ]; do
     --long-drain-ms) LONG_DRAIN_MS=$2 ;;
     --long-drain-loss-levels) LONG_LOSS_LEVELS=$(echo "$2" | tr ',' ' ') ;;
     --recorded-limit) RECORDED_LIMIT=$(echo "$2" | tr ',' ' ') ;;
+    --exit-status) EXIT_STATUS=$2 ;;
     *) die "unknown option: $1" ;;
   esac
   shift 2
@@ -105,6 +113,7 @@ for n in "$RUNS" "$PWAIT" "$DELAY_MS" "$JITTER_MS" "$OBSERVE" "$CONTROL_SESSIONS
   case "$n" in ''|*[!0-9]*) die "not a non-negative integer: '$n'" ;; esac
 done
 [ "$CONTROL_SESSIONS" -ge 1 ] || die "--control-sessions must be at least 1"
+case "$EXIT_STATUS" in verdict|adopted-limit) ;; *) die "--exit-status: verdict or adopted-limit" ;; esac
 case "$SESSION" in ''|*[!A-Za-z0-9._-]*) die "--session: letters, digits, . _ - only" ;; esac
 for x in $LOSS_LEVELS $LONG_LOSS_LEVELS; do case "$x" in *[!0-9.]*) die "loss levels: numbers only: '$x'" ;; esac; done
 for x in $RECORDED_LIMIT; do case "$x" in *[!a-z0-9-]*) die "--recorded-limit: row names only: '$x'" ;; esac; done
@@ -188,6 +197,30 @@ overall_line() {
   echo "OVERALL: rows other than the recorded limit: ${others:-none}${limit_fails:+; recorded limit: $limit_fails}"
 }
 
+# adopted_limit_status: the job status under the maintainers' rule of
+# 2026-12-24. Success only if every row PASSes, except a --recorded-limit row
+# whose FAIL is a delivery loss alone (the adopted 200 ms limitation). Prints
+# one line saying why; returns 0 or 1. Reads RESULTS and RECORDED_LIMIT.
+adopted_limit_status() {
+  local bad lim=$RECORDED_LIMIT
+  # The adopted limitation is the 200 ms drain's; at another drain it is not.
+  [ "${PWAIT:-200}" = 200 ] || lim=""
+  bad=$(awk -F'\t' -v lim=" $lim " '
+    $2 == "PASS" { next }
+    index(lim, " " $1 " ") > 0 && $2 == "FAIL" && $4 == "delivery" { next }
+    { why = $2
+      if ($2 == "FAIL") why = why " (" ($4 == "-" ? "unclassified" : $4) ")"
+      if ($2 == "INCONCLUSIVE") why = why " (not an adopted limitation)"
+      printf "%s %s; ", $1, why }' "$RESULTS")
+  [ -s "$RESULTS" ] || bad="no rows; "
+  if [ -n "$bad" ]; then
+    echo "EXIT_STATUS=adopted-limit: FAIL: ${bad%; } (the job succeeds only if every row passes, except the adopted 200 ms limit failing by delivery loss alone)"
+    return 1
+  fi
+  echo "EXIT_STATUS=adopted-limit: PASS: every row passed, or failed only as the adopted 200 ms limit (delivery loss); the verdicts above are unchanged"
+  return 0
+}
+
 finish() { # finish <evidence class>
   local fails inconcl skipped passes verdict
   fails=$(awk -F'\t' '$2=="FAIL"' "$RESULTS" | wc -l | tr -d ' ')
@@ -197,6 +230,14 @@ finish() { # finish <evidence class>
   verdict=PASS
   { [ "$inconcl" != 0 ] || [ "$skipped" != 0 ] || [ "$passes" = 0 ]; } && verdict=INCOMPLETE
   [ "$fails" != 0 ] && verdict=FAIL
+  local stats="" stats_ok=1 exit_line="" exit_ok=1
+  if [ "$MODE" = delivery ]; then
+    stats=$(python3 -I "$HERE/delivery-stats.py" --recorded-limit "${RECORDED_LIMIT// /,}" "$OUT" 2>&1) || { stats="statistics unavailable: $stats"; stats_ok=0; }
+  fi
+  if [ "$EXIT_STATUS" = adopted-limit ]; then
+    exit_line=$(adopted_limit_status) || exit_ok=0
+    if [ "$stats_ok" = 0 ]; then exit_ok=0; exit_line="$exit_line; and the statistics could not be produced"; fi
+  fi
   {
     cat "$OUT/run.env"
     echo "evidence_class=$1"
@@ -206,12 +247,17 @@ finish() { # finish <evidence class>
     overall_line
     echo "ended_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "RESULT=$verdict ($1)"
+    [ -z "$exit_line" ] || echo "$exit_line"
     if [ "$MODE" = delivery ]; then
       echo "--- delivery statistics (this session) ---"
-      python3 -I "$HERE/delivery-stats.py" --recorded-limit "${RECORDED_LIMIT// /,}" "$OUT" 2>&1 || echo "statistics unavailable"
+      echo "$stats"
     fi
   } > "$OUT/summary.txt"
   cat "$OUT/summary.txt"
+  if [ "$EXIT_STATUS" = adopted-limit ]; then
+    [ "$exit_ok" = 1 ]
+    return
+  fi
   [ "$verdict" = PASS ]
 }
 

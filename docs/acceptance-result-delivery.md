@@ -410,6 +410,19 @@ plus one `--propagation-wait-ms 0` control each:
   - the drain's `waited_ms`, the probe round trip and the publish-to-receipt time
     (median and maximum);
   - the workflow's `delivery-stats` job pools the three sessions the same way.
+- **Job status in the workflow** (`--exit-status adopted-limit`), following the
+  maintainers' decision of 2026-12-24:
+  - a delivery job succeeds only if every row passes. The one exception is the
+    adopted 200 ms limitation: row 3 at 5 % loss may fail, by delivery loss
+    alone;
+  - anything else fails the job: a setup failure or VOID on any row (that row
+    included), any other row's FAIL (a delivery loss at 1000 ms included),
+    INCONCLUSIVE, SKIPPED, or missing statistics;
+  - the adopted row's FAIL, its classification and its statistics stay in the
+    report unchanged, and the summary's `EXIT_STATUS` line says which rule
+    decided the job;
+  - run by hand, the script keeps `--exit-status verdict`: exit 0 only if
+    `RESULT=PASS`.
 - **Records:** the `tc -s qdisc` counters before and after each session (netem's
   drop counts included), a ping between the namespaces, and each session's runner
   records.

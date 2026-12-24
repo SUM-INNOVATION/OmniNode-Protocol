@@ -15,7 +15,9 @@
 #   build     omni-node and the result-delivery test executable, once
 #   delivery  #150 matrix rows 1-4, plus row 3 at a 1000 ms drain, each with
 #             --propagation-wait-ms 0 controls; three independent sessions
-#             (one VM each)
+#             (one VM each). A job succeeds only if every row passes, except
+#             the adopted 200 ms limitation (row 3 at 5 % loss) failing by
+#             delivery loss alone; that row's FAIL stays in the report.
 #   delivery-stats  the three sessions pooled: sample counts, delivery rate
 #             with its 95 % Wilson interval, drain and latency figures
 #   routing   #158 two-host procedure steps 1-4 on one isolated segment
@@ -174,13 +176,28 @@ jobs:
             --test-bin "$RUNNER_TEMP/dist/watch_network_jobs_exit_delivery" \
             --out "$RUNNER_TEMP/records/delivery" --session "$SESSION" \
             --runs "$RUNS" --rows "$ROWS" --delay-ms "$DELAY" --jitter-ms "$JITTER" \
-            --loss-levels "$LOSS" $NETEM_FLAG
+            --loss-levels "$LOSS" $NETEM_FLAG --exit-status adopted-limit
 
       - name: Tear down the lab
         if: always()
         run: |
           sudo scripts/acceptance/netns-lab.sh down || true
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/records" || true
+
+      # The job succeeds only if every row passes, except row 3 at 5 % loss and
+      # the 200 ms drain, the adopted delivery limitation, which may fail by
+      # delivery loss alone (--exit-status adopted-limit). Its FAIL and its
+      # statistics stay in the records, shown here and in delivery-stats.
+      - name: "#150 verdicts (session ${{ matrix.session }})"
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/records/delivery/summary.txt"
+          {
+            echo "## #150 rows, session ${{ matrix.session }}: verdicts"
+            echo '```'
+            grep -E '^(row|OVERALL|RESULT|EXIT_STATUS)' "$f" 2>/dev/null || echo "no summary (the run did not finish)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: always()
