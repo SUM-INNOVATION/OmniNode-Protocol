@@ -1,0 +1,43 @@
+# cargo-audit configuration.
+#
+# One scoped exception, guarded by scripts/check-curve25519-dalek-exception.sh
+# (self-test: scripts/test-curve25519-dalek-exception.sh). CI runs the guard
+# before compiling in every job that builds a chain feature (submit,
+# settlement-read, settlement-submit, settlement-dispute, pool-client) and in
+# every release build (x86_64 and aarch64, default and submit); the
+# curve25519-exception-guard job runs the guard and its self-test.
+#
+# RUSTSEC-2026-0620, curve25519-dalek 4.1.3 ONLY ("Scalar Multiplication
+#   Arithmetic Bug in AVX-512 Backend"; x86_64; patched >= 5.1.0, no fixed
+#   4.x release).
+#   Why 4.1.3 is safe here: for 4.0.0-4.1.3 the advisory says the AVX-512
+#   backend is used only when the crate is compiled with nightly, and lists
+#   "compile on stable" as the workaround. src/backend/mod.rs declares that
+#   backend under cfg(nightly), which build.rs emits only when rustc reports
+#   the nightly channel. rust-toolchain.toml selects stable, and every build
+#   path (ci.yml including the msrv job on 1.88.0, release.yml,
+#   snip-publication-e2e.yml, r0-zkvm-bench.yml on 1.87.0, production-mlp-exporters.yml, maturin through
+#   pyproject.toml, and the scripts that run cargo) uses stable or a release
+#   number, so the affected code is not compiled. The guard fails if any of
+#   that stops holding: another compiler (RUSTC, CARGO_BUILD_RUSTC, a rustc
+#   wrapper, or build.rustc in any cargo configuration file it reads), a
+#   non-stable toolchain on a command line, a backend cfg, target-cpu or
+#   target feature, RUSTC_BOOTSTRAP or a nightly cfg, or a build path that
+#   is not on its list.
+#   What pulls it in: sumchain-crypto 0.4.0 and sumchain-primitives 0.4.0
+#   (directly, and through ed25519-dalek 2.2.0 and x25519-dalek 2.0.1).
+#   omni-sumchain depends on them only under its `submit` feature, so
+#   omni-node compiles 4.1.3 under `submit`, `settlement-submit` and
+#   `settlement-dispute`, including the release `submit` binaries; the
+#   default build does not contain it. The other copy in Cargo.lock,
+#   curve25519-dalek 5.1.0 (libp2p: ed25519-dalek 3.0.0, x25519-dalek 3.0.0,
+#   snow 0.10.2), is patched and is not covered by this exception.
+#   Remove when: sumchain-crypto and sumchain-primitives are published on
+#   curve25519-dalek >= 5.1 (ed25519-dalek 3, x25519-dalek 3) and OmniNode's
+#   exact pins move to them, so Cargo.lock holds no curve25519-dalek below
+#   5.1.0. Remove the guard, its self-test and their CI steps with it.
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0620",
+]

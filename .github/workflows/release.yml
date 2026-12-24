@@ -53,6 +53,8 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
+      - '.cargo/audit.toml'
+      - 'scripts/check-curve25519-dalek-exception.sh'
 
 permissions:
   contents: read
@@ -176,6 +178,13 @@ jobs:
           rustc --version
           cargo --version
           uname -m
+
+      # RUSTSEC-2026-0620 exception (.cargo/audit.toml): every lane (x86_64
+      # and aarch64, default and submit) stops before compiling unless the
+      # exception's conditions hold on this runner. The submit binaries
+      # compile curve25519-dalek 4.1.3.
+      - name: curve25519-dalek 4.1.3 exception guard (RUSTSEC-2026-0620)
+        run: sh scripts/check-curve25519-dalek-exception.sh
 
       - name: cargo build --release --locked
         run: |

@@ -1,0 +1,30 @@
+[package]
+name = "halo2_production_mlp_rumus_export"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+# Standalone — NOT a workspace member. The root Cargo.toml declares
+# `exclude = ["tools"]`, so `cargo build -p omni-node` cannot reach
+# `rumus` through this package. Mirrors `tools/rumus_export/` (the
+# bounded `halo2-mlp-v1` reference exporter) but targets the
+# production `production-fixedpoint-mlp-v1` (16 → 32 → 16 → 8) spec
+# only; it does not share code or fixture paths with the reference
+# exporter.
+#
+# Builds via:
+#   cargo run --release --manifest-path tools/halo2_production_mlp_rumus_export/Cargo.toml -- [corpus-verify|corpus-regen]
+
+[[bin]]
+name = "halo2_production_mlp_rumus_export"
+path = "src/main.rs"
+
+[dependencies]
+# Exact pin: the committed `rumus_corpus.json` records
+# `rumus_version = "0.4.0"`, so the runtime that produced it must not
+# float to a later 0.4.x.
+rumus      = "=0.4.0"
+serde      = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3     = "1"
+clap       = { version = "4", features = ["derive"] }

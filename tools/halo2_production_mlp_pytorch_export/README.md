@@ -1,0 +1,53 @@
+# `tools/halo2_production_mlp_pytorch_export` — PyTorch exporter for the production MLP
+
+Python script that produces / verifies `crates/omni-proofs-halo2-production-mlp/tests/fixtures/pytorch_corpus.json` by running the production `production-fixedpoint-mlp-v1` spec (`16 → 32 → 16 → 8` with ReLU) through PyTorch with **explicit `torch.int64` integer arithmetic** (no `torch.quantization` / `torch.ao` APIs — those have their own rounding semantics).
+
+It serves the production spec only. The bounded `halo2-mlp-v1` reference spec has its own exporter, [`tools/pytorch_export/`](../pytorch_export/).
+
+## Setup
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r tools/halo2_production_mlp_pytorch_export/requirements.txt
+# Linux without a GPU: add --extra-index-url https://download.pytorch.org/whl/cpu
+```
+
+The pins are exact (`torch==2.15.0`, `numpy==2.5.4`, `blake3==1.0.11`): the committed `pytorch_corpus.json` records them.
+
+## Usage
+
+```bash
+# Verify: PyTorch reproduces every corpus.json entry, and the committed
+# pytorch_corpus.json is byte-identical to what corpus-regen writes here.
+python3 tools/halo2_production_mlp_pytorch_export/halo2_production_mlp_pytorch_export.py corpus-verify
+# On a host with another torch / Python version: compare the entries only.
+python3 tools/halo2_production_mlp_pytorch_export/halo2_production_mlp_pytorch_export.py corpus-verify --entries-only
+
+# Regenerate the committed pytorch_corpus.json (generation_mode = LiveExport).
+python3 tools/halo2_production_mlp_pytorch_export/halo2_production_mlp_pytorch_export.py corpus-regen
+```
+
+Pass `--spec` / `--corpus-in` / `--corpus-out` to override paths.
+
+Both modes refuse a spec whose `spec_name` / `spec_version`, `architecture.layers` or `quantization` contract differs from the one implemented here, run the spec's `canonical_evaluation.input` and check all five pinned stages, then run every `corpus.json` entry and fail on any output or hash drift before anything is written. `corpus-verify` compares label, input, output, input_hash, output_hash and trace_blake3 per entry and per seeded entry (plus both counts and the spec header), then byte identity (see below).
+
+## Provenance and the seeded input set
+
+Besides the 16 `corpus.json` entries, the file carries `seeded_entries`: this runtime's outputs for 64 seeded inputs (`SEED = "production-fixedpoint-mlp-v1/seeded-inputs/1"`; seeded entry `i` has as input the 32-byte BLAKE3 hash of the UTF-8 string `"<SEED>:<i>"`, read as 16 little-endian i16 values, generator `blake3-i16le-v1`). `generator_metadata` records the runtime and Python, NumPy and blake3 versions, the platform, `regen_command`, `input_set` (path, BLAKE3 hash and entry count of `corpus.json`; seed, generator, seeded count) and `outputs_blake3`, a BLAKE3 hash over every output in order; every entry records `trace_blake3`, a BLAKE3 hash over the five stages of its forward pass. `crates/omni-proofs-halo2-production-mlp/tests/cross_framework_corpus.rs` re-derives the seeded inputs and checks every output against `canonical_evaluate` and every trace against the canonical evaluator's stages, bit for bit.
+
+`corpus-verify` requires the committed file to be byte-identical to what `corpus-regen` writes on the host, so the committed provenance must be this runtime's. `requirements.txt` pins every package exactly, and CI runs Python 3.12.12 on ubuntu-24.04: the committed file is the one that runtime writes. On a host with another runtime version, pass `--entries-only` to compare the entries alone.
+
+## Arithmetic contract
+
+Per dense layer, on `torch.int64` tensors:
+
+1. `acc = matmul(input.int64, W.int64)` — exact, no overflow.
+2. `with_bias = acc + (bias.int64 << scale_log2)` — bias enters the widened scale² domain before requantization.
+3. `q = round_half_away_from_zero_div(with_bias, scale_log2)` — `(|n| + d/2) // d` with the sign restored.
+4. `out = clamp(q, -32768, 32767).to(int16)`.
+
+ReLU (`clamp(x, min=0)`) follows the first two dense layers.
+
+## CI
+
+`.github/workflows/production-mlp-exporters.yml` (job `python-export`, `pytorch`) installs these requirements (CPU wheel) with Python 3.12.12 on a GitHub-hosted ubuntu-24.04 runner, runs `corpus-regen` into `$RUNNER_TEMP` and uploads that file (with `pip freeze`) as the `production-mlp-pytorch-corpus` artifact. Job `canonical-equality` runs `cross_framework_corpus` on it, and job `committed-fixtures` requires the committed `pytorch_corpus.json` to be byte-identical to it. To update the committed file, commit it from that artifact.
