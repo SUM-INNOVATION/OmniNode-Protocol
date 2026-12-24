@@ -1,0 +1,139 @@
+# Hosted netns topology runs of the #158 acceptance runner.
+#
+# One GitHub-hosted ubuntu VM per job. Each node runs in its own Linux
+# network namespace, joined to the others by veth pairs and a bridge with no
+# uplink (scripts/acceptance/netns-lab.sh); scripts/acceptance/hosted-netns.sh
+# drives scripts/acceptance/routing-controls.sh across the namespaces.
+#
+# Evidence class: "hosted netns topology". Separate kernel network stacks,
+# real UDP/QUIC and IPv4 multicast. NOT separate hosts: one kernel, one clock,
+# a virtual path. The records say so.
+#
+# Jobs:
+#   build     omni-node (default features)
+#   routing   #158 two-host procedure steps 1-4 on one isolated segment
+#
+# Relay and DCUtR are not run here: omni-node has no relay-server option.
+# Their code paths are covered by the in-process tests in
+# crates/omni-net/src/swarm/relay_dcutr.rs (run by ci.yml).
+
+name: Hosted netns acceptance (#158 routing controls)
+
+on:
+  workflow_dispatch:
+    inputs:
+      observe_secs:
+        description: "#158: seconds each node watches"
+        default: "30"
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/hosted-netns-routing.yml
+      - scripts/acceptance/netns-lab.sh
+      - scripts/acceptance/hosted-netns.sh
+      - scripts/acceptance/cargo-exe.sh
+      - scripts/acceptance/routing-controls.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-netns-routing-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build omni-node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain (honours rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup show
+
+      - name: Cache cargo registry / git / target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-hosted-netns-routing-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-hosted-netns-routing-
+
+      # The executable's path comes from cargo's JSON output, not its
+      # "Executable" line (coloured here by CARGO_TERM_COLOR=always; its
+      # directory layout differs between cargo versions).
+      - name: Self-test the cargo executable picker
+        run: scripts/acceptance/cargo-exe.sh selftest
+
+      - name: Build
+        run: |
+          node=$(scripts/acceptance/cargo-exe.sh build --name omni-node --kind bin -- \
+                   build --locked -p omni-node --bin omni-node)
+          mkdir -p dist
+          cp "$node" dist/omni-node
+          git rev-parse HEAD > dist/COMMIT
+          (cd dist && sha256sum omni-node COMMIT | tee SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-netns-routing-bin
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  routing:
+    name: "#158 steps 1-4"
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # Executables and records live outside the checkout, which the runners
+      # record as clean or not.
+      - uses: actions/download-artifact@v4
+        with:
+          name: hosted-netns-routing-bin
+          path: ${{ runner.temp }}/dist
+
+      - name: Check the executables
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          chmod +x omni-node
+          sha256sum -c SHA256SUMS
+          test "$(cat COMMIT)" = "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+
+      - name: Probe network namespaces
+        run: |
+          mkdir -p "$RUNNER_TEMP/records"
+          sudo scripts/acceptance/netns-lab.sh probe | tee "$RUNNER_TEMP/records/probe.txt"
+          grep -q '^netns: yes' "$RUNNER_TEMP/records/probe.txt"
+
+      - name: "#158 steps 1-4"
+        env:
+          OBSERVE: ${{ inputs.observe_secs || '30' }}
+        run: |
+          scripts/acceptance/hosted-netns.sh routing \
+            --omni-node "$RUNNER_TEMP/dist/omni-node" --out "$RUNNER_TEMP/records/routing" \
+            --observe-secs "$OBSERVE"
+
+      - name: Tear down the lab
+        if: always()
+        run: |
+          sudo scripts/acceptance/netns-lab.sh down || true
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/records" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-netns-routing
+          path: ${{ runner.temp }}/records/
+          retention-days: 30

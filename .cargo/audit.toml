@@ -16,7 +16,8 @@
 #   backend under cfg(nightly), which build.rs emits only when rustc reports
 #   the nightly channel. rust-toolchain.toml selects stable, and every build
 #   path (ci.yml including the msrv job on 1.88.0, release.yml,
-#   snip-publication-e2e.yml, r0-zkvm-bench.yml on 1.87.0, production-mlp-exporters.yml, maturin through
+#   snip-publication-e2e.yml, r0-zkvm-bench.yml on 1.87.0, production-mlp-exporters.yml,
+#   hosted-netns-routing.yml, maturin through
 #   pyproject.toml, and the scripts that run cargo) uses stable or a release
 #   number, so the affected code is not compiled. The guard fails if any of
 #   that stops holding: another compiler (RUSTC, CARGO_BUILD_RUSTC, a rustc
