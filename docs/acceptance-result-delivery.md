@@ -411,18 +411,30 @@ plus one `--propagation-wait-ms 0` control each:
     (median and maximum);
   - the workflow's `delivery-stats` job pools the three sessions the same way.
 - **Job status in the workflow** (`--exit-status adopted-limit`), following the
-  maintainers' decision of 2026-12-24:
-  - a delivery job succeeds only if every row passes. The one exception is the
-    adopted 200 ms limitation: row 3 at 5 % loss may fail, by delivery loss
-    alone;
-  - anything else fails the job: a setup failure or VOID on any row (that row
-    included), any other row's FAIL (a delivery loss at 1000 ms included),
-    INCONCLUSIVE, SKIPPED, or missing statistics;
-  - the adopted row's FAIL, its classification and its statistics stay in the
-    report unchanged, and the summary's `EXIT_STATUS` line says which rule
-    decided the job;
-  - run by hand, the script keeps `--exit-status verdict`: exit 0 only if
-    `RESULT=PASS`.
+  maintainers' decisions of 2026-12-24. A delivery job succeeds only if every
+  row is one of:
+  - PASS;
+  - the adopted 200 ms limitation: row 3 at 5 % loss and the 200 ms drain,
+    failing by delivery loss alone;
+  - a non-blocking INCONCLUSIVE: its measured drain session passed in full
+    (every run seen and delivered, no process failure), and its no-drain
+    controls lost nothing. It is reported as such, and it does not count toward
+    #150's acceptance.
+- **Anything else fails the job:**
+  - any other FAIL, including a delivery loss at 1 % loss and 200 ms, or at
+    1000 ms;
+  - a setup failure or VOID on any row, the adopted row included;
+  - an invalid control: a control session with runs that never reached the
+    watcher, a process failure or VOID;
+  - SKIPPED rows, missing records, no rows, or missing statistics.
+- **What stays the same:** the rows' verdicts, classifications and statistics
+  are unchanged. The summary's `EXIT_STATUS` line lists every row that decided
+  the job and every non-blocking or adopted row.
+- **By hand:** run by hand, the script keeps `--exit-status verdict`: exit 0
+  only if `RESULT=PASS`.
+- **Separate hosts:** every delivery summary notes that #150's external
+  acceptance requires separate hosts over a real network path. No hosted netns
+  result meets that requirement, whatever its verdict.
 - **Records:** the `tc -s qdisc` counters before and after each session (netem's
   drop counts included), a ping between the namespaces, and each session's runner
   records.

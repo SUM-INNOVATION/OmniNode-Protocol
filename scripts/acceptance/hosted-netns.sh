@@ -31,11 +31,15 @@
 #   --long-drain-loss-levels LIST 5    row 3x loss percentages
 #   --exit-status MODE   verdict       verdict: exit 0 only if RESULT=PASS.
 #                                      adopted-limit: exit 0 only if every row PASSes,
-#                                      except a --recorded-limit row that FAILs by
-#                                      delivery loss alone (the adopted 200 ms limit).
-#                                      Any other FAIL, a setup failure or VOID on any
-#                                      row, INCONCLUSIVE, SKIPPED or missing statistics
-#                                      exits 1. Verdicts and statistics are unchanged.
+#                                      or is the adopted 200 ms limit (a --recorded-limit
+#                                      row FAILing by delivery loss alone), or is a
+#                                      non-blocking INCONCLUSIVE (its measured drain
+#                                      session passed in full and its no-drain controls
+#                                      lost nothing; reported, and not counted toward
+#                                      #150). Any other FAIL, INCONCLUSIVE, setup
+#                                      failure, VOID, SKIPPED, invalid control, missing
+#                                      evidence or statistics exits 1. Verdicts and
+#                                      statistics are unchanged.
 #   --recorded-limit LIST row3-loss5   rows whose delivery loss is a recorded, measured
 #                                      limit: still FAIL, labelled as such, and named
 #                                      in the summary's OVERALL line
@@ -197,27 +201,117 @@ overall_line() {
   echo "OVERALL: rows other than the recorded limit: ${others:-none}${limit_fails:+; recorded limit: $limit_fails}"
 }
 
-# adopted_limit_status: the job status under the maintainers' rule of
-# 2026-12-24. Success only if every row PASSes, except a --recorded-limit row
-# whose FAIL is a delivery loss alone (the adopted 200 ms limitation). Prints
-# one line saying why; returns 0 or 1. Reads RESULTS and RECORDED_LIMIT.
+# session_facts <session dir>: what one session's own records say, as
+# "expected seen lost process_failures deadline_overruns void complete":
+# runs expected and seen, and runs lost, summed over the watchers (their
+# verdict lines); the contributor's failed processes and deadline overruns;
+# whether any summary says VOID; and whether every record is there.
+session_facts() {
+  local d=$1 e=0 s=0 l=0 p="" q="" v=0 ok=1 w line n=0
+  for w in "$d"/watcher-*; do
+    [ -d "$w" ] || continue
+    n=$((n + 1))
+    line=$(grep -ho 'delivery-runner verdict=[A-Z]* delivered=[0-9]*/[0-9]* lost=[0-9]* .*runs_seen=[0-9]*' "$w/watcher.log" 2>/dev/null | tail -1 || true)
+    if [ -z "$line" ]; then ok=0; continue; fi
+    e=$((e + $(echo "$line" | sed 's/.*delivered=[0-9]*\/\([0-9]*\).*/\1/')))
+    s=$((s + $(echo "$line" | sed 's/.*runs_seen=\([0-9]*\).*/\1/')))
+    l=$((l + $(echo "$line" | sed 's/.* lost=\([0-9]*\).*/\1/')))
+    if grep -qs '^RESULT=VOID' "$w/summary.txt"; then v=1; fi
+  done
+  [ "$n" -gt 0 ] || ok=0
+  if [ -s "$d/contributor/summary.txt" ]; then
+    p=$(sed -n 's/.*processes_failed=\([0-9]*\).*/\1/p' "$d/contributor/summary.txt" | tail -1)
+    q=$(sed -n 's/.*deadline_exceeded=\([0-9]*\).*/\1/p' "$d/contributor/summary.txt" | tail -1)
+    if grep -qs '^RESULT=VOID' "$d/contributor/summary.txt"; then v=1; fi
+  else
+    ok=0
+  fi
+  [ -n "$p" ] && [ -n "$q" ] || ok=0
+  echo "$e $s $l ${p:-0} ${q:-0} $v $ok"
+}
+
+# row_gate <row> <verdict> <class> <exempt: 1|0>: how the row counts for the
+# job under the maintainers' rule (2026-12-24, scoped the same day). Prints
+# "ok", "limit", "nonblocking" or "bad <reason>", from the row's own session
+# records under $OUT/<row>.
+row_gate() {
+  local row=$1 verdict=$2 class=$3 exempt=$4 d="$OUT/$1" f ce=0 cs=0 cl=0 cp=0 cq=0 cv=0 cok=1 nc=0
+  local me ms ml mp mq mv mok nm=0 c x
+  [ "$verdict" != SKIPPED ] || { echo "bad SKIPPED"; return; }
+  for x in "$d"/drain-*; do [ -d "$x" ] && nm=$((nm + 1)) && f=$x; done
+  [ "$nm" = 1 ] || { echo "bad missing evidence ($nm drain sessions)"; return; }
+  read -r me ms ml mp mq mv mok <<EOF
+$(session_facts "$f")
+EOF
+  for c in "$d"/control-0 "$d"/control-0-*; do
+    [ -d "$c" ] || continue
+    nc=$((nc + 1))
+    read -r e s l p q v ok <<EOF
+$(session_facts "$c")
+EOF
+    ce=$((ce + e)); cs=$((cs + s)); cl=$((cl + l)); cp=$((cp + p)); cq=$((cq + q))
+    [ "$v" = 0 ] || cv=1
+    [ "$ok" = 1 ] || cok=0
+  done
+  [ "$mok" = 1 ] || { echo "bad missing evidence (drain session records)"; return; }
+  if [ "$nc" = 0 ] || [ "$cok" = 0 ]; then echo "bad invalid control (no complete control session)"; return; fi
+  if [ "$cs" -lt "$ce" ] || [ "$cp" != 0 ] || [ "$cq" != 0 ] || [ "$cv" = 1 ]; then
+    echo "bad invalid control (runs seen $cs/$ce, process failures $cp, deadline overruns $cq, void $cv)"; return
+  fi
+  case "$verdict" in
+    PASS) echo ok ;;
+    FAIL)
+      if [ "$exempt" = 1 ] && [ "$class" = delivery ]; then echo limit
+      else echo "bad FAIL (${class:-unclassified})"; fi ;;
+    INCONCLUSIVE)
+      if [ "$mv" = 0 ] && [ "$ml" = 0 ] && [ "$ms" = "$me" ] && [ "$me" -gt 0 ] && [ "$mp" = 0 ] && [ "$mq" = 0 ] && [ "$cl" = 0 ]; then
+        echo nonblocking
+      else
+        echo "bad INCONCLUSIVE (measured run: lost $ml, seen $ms/$me, process failures $mp, deadline overruns $mq; control lost $cl)"
+      fi ;;
+    *) echo "bad $verdict" ;;
+  esac
+}
+
+# adopted_limit_status: the job status under the maintainers' rule
+# (2026-12-24, scoped the same day). The job succeeds only if every row
+# counts as one of:
+#   PASS;
+#   the adopted 200 ms limitation: a --recorded-limit row at the 200 ms drain
+#     whose FAIL is a delivery loss alone;
+#   INCONCLUSIVE, non-blocking: its measured drain session passed (every run
+#     delivered, every run seen, no process failure) and its no-drain controls
+#     lost nothing. It is reported as such and does not count toward #150.
+# Anything else fails the job: any other FAIL (a delivery loss at 1 % and
+# 200 ms, or at 1000 ms, included), a setup failure, VOID, SKIPPED, an
+# invalid control (a control session with runs not seen, a process failure
+# or VOID), missing evidence, no rows. Prints the decision with every
+# reason; returns 0 or 1. Reads RESULTS, RECORDED_LIMIT, PWAIT and OUT.
 adopted_limit_status() {
-  local bad lim=$RECORDED_LIMIT
+  local lim=" $RECORDED_LIMIT " bad="" notes="" row verdict details class exempt g
   # The adopted limitation is the 200 ms drain's; at another drain it is not.
-  [ "${PWAIT:-200}" = 200 ] || lim=""
-  bad=$(awk -F'\t' -v lim=" $lim " '
-    $2 == "PASS" { next }
-    index(lim, " " $1 " ") > 0 && $2 == "FAIL" && $4 == "delivery" { next }
-    { why = $2
-      if ($2 == "FAIL") why = why " (" ($4 == "-" ? "unclassified" : $4) ")"
-      if ($2 == "INCONCLUSIVE") why = why " (not an adopted limitation)"
-      printf "%s %s; ", $1, why }' "$RESULTS")
+  [ "${PWAIT:-200}" = 200 ] || lim=" "
   [ -s "$RESULTS" ] || bad="no rows; "
+  while IFS="$(printf '\t')" read -r row verdict details class; do
+    [ -n "$row" ] || continue
+    case "$lim" in *" $row "*) exempt=1 ;; *) exempt=0 ;; esac
+    g=$(row_gate "$row" "$verdict" "${class:--}" "$exempt")
+    case "$g" in
+      ok) ;;
+      limit) notes="$notes$row FAIL (delivery loss: the adopted 200 ms limitation); " ;;
+      nonblocking) notes="$notes$row INCONCLUSIVE (non-blocking: measured requirement passed; no-drain control produced no loss; does not count toward #150 acceptance); " ;;
+      *) bad="$bad$row ${g#bad }; " ;;
+    esac
+  done < "$RESULTS"
   if [ -n "$bad" ]; then
-    echo "EXIT_STATUS=adopted-limit: FAIL: ${bad%; } (the job succeeds only if every row passes, except the adopted 200 ms limit failing by delivery loss alone)"
+    echo "EXIT_STATUS=adopted-limit: FAIL: ${bad%; }${notes:+. Also: ${notes%; }}"
     return 1
   fi
-  echo "EXIT_STATUS=adopted-limit: PASS: every row passed, or failed only as the adopted 200 ms limit (delivery loss); the verdicts above are unchanged"
+  if [ -n "$notes" ]; then
+    echo "EXIT_STATUS=adopted-limit: PASS: ${notes%; }; every other row passed. The verdicts above are unchanged"
+  else
+    echo "EXIT_STATUS=adopted-limit: PASS: every row passed. The verdicts above are unchanged"
+  fi
   return 0
 }
 
@@ -248,6 +342,9 @@ finish() { # finish <evidence class>
     echo "ended_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "RESULT=$verdict ($1)"
     [ -z "$exit_line" ] || echo "$exit_line"
+    if [ "$MODE" = delivery ]; then
+      echo "NOTE: hosted netns topology (one machine). #150's external acceptance requires separate hosts over a real network path; no result here meets that requirement, whatever its verdict."
+    fi
     if [ "$MODE" = delivery ]; then
       echo "--- delivery statistics (this session) ---"
       echo "$stats"
