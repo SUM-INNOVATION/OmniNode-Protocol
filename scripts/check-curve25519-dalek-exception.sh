@@ -89,12 +89,11 @@ REVIEWED_CHECKSUM=97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2
 #                             builds the pinned sum-chain and SNIP checkouts
 #                             with their own lockfiles and toolchains
 #   r0-zkvm-bench.yml         tools/r0-zkvm-bench (own lockfile, 1.87.0)
-#   hosted-netns-acceptance.yml  omni-node (default features) and the
-#                             omni-contributor `network` test executable for
-#                             the #150/#158 acceptance runs, through
-#                             scripts/acceptance/cargo-exe.sh; neither
-#                             contains curve25519-dalek 4.1.3, and the
-#                             executables are workflow artifacts, not releases
+#   hosted-netns-acceptance.yml  the omni-contributor `network` test
+#                             executable for the #150 acceptance runs, through
+#                             scripts/acceptance/cargo-exe.sh; it does not
+#                             contain curve25519-dalek 4.1.3, and the
+#                             executable is a workflow artifact, not a release
 #   pyproject.toml            maturin's build of omni-bridge
 #   scripts/acceptance/*.sh   cargo builds of omni-contributor / omni-node
 #                             (cargo-exe.sh runs the cargo command its callers

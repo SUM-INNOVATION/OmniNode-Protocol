@@ -173,7 +173,7 @@ each node in its own network namespace (`scripts/acceptance/netns-lab.sh`):
 - steps 2 and 3 are **INCONCLUSIVE** unless step 1, the positive control, passed
   in the same run.
 
-The workflow `.github/workflows/hosted-netns-acceptance.yml` (job `routing`) runs
+The workflow `.github/workflows/hosted-netns-routing.yml` (job `routing`) runs
 it on a GitHub-hosted ubuntu runner and keeps the records as an artifact.
 
 **What it shows:** mDNS multicast and discovery between two separate kernel

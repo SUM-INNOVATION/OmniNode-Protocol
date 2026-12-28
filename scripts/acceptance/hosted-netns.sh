@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The #150 and #158 acceptance runners on a network-namespace topology
 # (netns-lab.sh): every node a separate network namespace on one Linux
-# machine, joined by veth pairs and a bridge with no uplink. Meant for a
-# GitHub-hosted ubuntu runner (.github/workflows/hosted-netns-acceptance.yml),
-# and runnable on any Linux machine with sudo, iproute2 and setpriv.
+# machine, joined by veth pairs and a bridge with no uplink. Meant for
+# GitHub-hosted ubuntu runners (.github/workflows/hosted-netns-acceptance.yml
+# runs delivery, hosted-netns-routing.yml runs routing), and runnable on any
+# Linux machine with sudo, iproute2 and setpriv.
 #
 # Evidence class: "hosted netns topology". Separate kernel network stacks,
 # real UDP/QUIC and IPv4 multicast through the kernel, OS shaping with tc
