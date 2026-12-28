@@ -6,6 +6,12 @@
 //! running at the deadline is killed and the run fails with
 //! `RunnerError::ExternalTimeout`, and a command that answers in time is
 //! unaffected.
+//!
+//! Some tests read a record that the command writes in its first lines (a
+//! pid, a path). They read it with `recorded`, which says why the record is
+//! missing. A launch error, or the exit status and stderr of a command that
+//! exited first, is reported at once. Only a run that ended at its deadline
+//! is waited for (`RECORD_WAIT`).
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -26,6 +32,11 @@ const ENVELOPE: &str = r#"{"response_b64":"b2s=","measured_input_tokens":1,"meas
 /// dyld start-up at a 1 s deadline while the other tests here ran), and a
 /// command killed before its first line leaves nothing to check.
 const LAUNCH_TOLERANT: Duration = Duration::from_secs(5);
+
+/// How long `recorded` waits for a record after a run that ended at its
+/// deadline. Such a command started (or was still starting when it was
+/// killed), so a record still missing after this wait was never written.
+const RECORD_WAIT: Duration = Duration::from_secs(10);
 
 fn script(dir: &Path, body: &str) -> PathBuf {
     let p = dir.join("runner.sh");
@@ -69,26 +80,85 @@ fn running(pid: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The pids listed in `path`, one per line.
-fn read_pids(path: &Path, expect: usize) -> Vec<String> {
-    let t = Instant::now();
-    loop {
-        let pids: Vec<String> = std::fs::read_to_string(path)
-            .unwrap_or_default()
-            .lines()
+/// The complete, non-empty lines the command wrote to `path`, once there are
+/// at least `lines` of them, read after `run` returned `res`.
+///
+/// A record already there is returned at once, whatever `res` is. A missing
+/// record is diagnosed from `res`:
+/// - an I/O error (spawning the command, or setting up or reading its pipes;
+///   a launch failure is one): `Err` at once, naming the error;
+/// - the command exited first: `Err` at once, with its exit status and stderr
+///   (or the runner's error, for an exit 0 without a valid envelope);
+/// - the run ended at its deadline: the command started, or was still
+///   starting when it was killed. Wait up to `wait` for the record, then
+///   `Err`.
+fn recorded<T: std::fmt::Debug>(
+    path: &Path,
+    lines: usize,
+    res: &Result<T, RunnerError>,
+    wait: Duration,
+) -> Result<Vec<String>, String> {
+    let read = || -> Option<Vec<String>> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let got: Vec<String> = text
+            .split_inclusive('\n')
+            .filter(|l| l.ends_with('\n'))
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect();
-        if pids.len() >= expect {
-            return pids;
-        }
-        assert!(
-            t.elapsed() < Duration::from_secs(10),
-            "{} of {expect} pids in {path:?}",
-            pids.len()
-        );
-        std::thread::sleep(Duration::from_millis(20));
+        (got.len() >= lines).then_some(got)
+    };
+    if let Some(got) = read() {
+        return Ok(got);
     }
+    let missing = format!("the command did not write {lines} line(s) to {path:?}");
+    match res {
+        Err(RunnerError::ExternalTimeout(deadline)) => {
+            let t = Instant::now();
+            loop {
+                if let Some(got) = read() {
+                    return Ok(got);
+                }
+                if t.elapsed() >= wait {
+                    return Err(format!(
+                        "{missing} within {wait:?} after the run ended at its {deadline:?} \
+                         deadline: the command started (or was still starting when it was \
+                         killed) but never wrote its record"
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Err(RunnerError::Io(e)) => Err(format!(
+            "{missing}: the run failed first with an I/O error, from spawning the command \
+             (a launch failure) or from its pipes: {e} ({e:?})"
+        )),
+        Err(RunnerError::ExternalCommandFailure { code, stderr }) => Err(format!(
+            "{missing}: it exited first, with exit code {code} (-1: ended by a signal); \
+             stderr: {stderr:?}"
+        )),
+        Err(other) => Err(format!(
+            "{missing}: the run failed first: {other} ({other:?})"
+        )),
+        Ok(out) => Err(format!(
+            "{missing}: it exited 0 first, with a valid envelope: {out:?}"
+        )),
+    }
+}
+
+/// [`recorded`] with the standard wait. A missing record fails the test
+/// with its diagnosis.
+fn expect_recorded<T: std::fmt::Debug>(
+    path: &Path,
+    lines: usize,
+    res: &Result<T, RunnerError>,
+) -> Vec<String> {
+    recorded(path, lines, res, RECORD_WAIT).unwrap_or_else(|why| panic!("{why}"))
+}
+
+/// The first line of the command's record in `path` (see [`recorded`]).
+fn expect_line<T: std::fmt::Debug>(path: &Path, res: &Result<T, RunnerError>) -> String {
+    expect_recorded(path, 1, res).swap_remove(0)
 }
 
 /// The pids among `pids` still running after waiting up to `within`.
@@ -135,19 +205,6 @@ fn writers_then_hang(dir: &Path, pids: &Path) -> PathBuf {
     )
 }
 
-fn read_pid(path: &Path) -> String {
-    let t = Instant::now();
-    loop {
-        if let Ok(s) = std::fs::read_to_string(path) {
-            if s.ends_with('\n') {
-                return s.trim().to_string();
-            }
-        }
-        assert!(t.elapsed() < Duration::from_secs(10), "no pid in {path:?}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 #[test]
 fn a_hung_runner_is_killed_at_its_timeout() {
     let dir = tempfile::tempdir().unwrap();
@@ -158,10 +215,10 @@ fn a_hung_runner_is_killed_at_its_timeout() {
         &format!("echo $$ > '{}'\nexec sleep 600", pid_file.display()),
     );
     let started = Instant::now();
-    let err = runner(cmd, Some(LAUNCH_TOLERANT))
-        .run(&manifest(dir.path()), b"input")
-        .unwrap_err();
+    let res = runner(cmd, Some(LAUNCH_TOLERANT)).run(&manifest(dir.path()), b"input");
     let took = started.elapsed();
+    let pid = expect_line(&pid_file, &res);
+    let err = res.unwrap_err();
     assert!(
         matches!(err, RunnerError::ExternalTimeout(d) if d == LAUNCH_TOLERANT),
         "{err}"
@@ -171,7 +228,6 @@ fn a_hung_runner_is_killed_at_its_timeout() {
         took >= LAUNCH_TOLERANT && took < LAUNCH_TOLERANT + Duration::from_secs(10),
         "returned after {took:?}"
     );
-    let pid = read_pid(&pid_file);
     assert!(
         !alive(&pid),
         "the timed-out runner (pid {pid}) is still running"
@@ -285,7 +341,7 @@ fn a_left_behind_process_holding_stdout_ends_the_run_at_the_deadline() {
     let started = Instant::now();
     let res = runner(cmd, Some(LAUNCH_TOLERANT)).run(&manifest(dir.path()), b"input");
     let took = started.elapsed();
-    let pid = read_pid(&pid_file);
+    let pid = expect_line(&pid_file, &res);
     let _ = Command::new("kill").args(["-9", &pid]).status();
     assert!(
         matches!(res, Err(RunnerError::ExternalTimeout(_))),
@@ -309,7 +365,7 @@ fn a_timed_out_run_closes_the_pipes_its_descendants_still_hold() {
     let started = Instant::now();
     let res = runner(cmd, Some(LAUNCH_TOLERANT)).run(&manifest(dir.path()), b"input");
     let took = started.elapsed();
-    let pids = read_pids(&pids_file, 2);
+    let pids = expect_recorded(&pids_file, 2, &res);
     let _cleanup = KillOnDrop(pids.clone());
     assert!(
         matches!(res, Err(RunnerError::ExternalTimeout(_))),
@@ -342,7 +398,7 @@ fn a_timed_out_run_removes_its_temp_input() {
         matches!(res, Err(RunnerError::ExternalTimeout(_))),
         "{res:?}"
     );
-    let input = PathBuf::from(read_pid(&input_file));
+    let input = PathBuf::from(expect_line(&input_file, &res));
     assert!(input.is_absolute(), "{input:?}");
     assert!(
         !input.exists(),
@@ -389,4 +445,81 @@ fn unsupported_timeouts_are_refused_before_spawning() {
     ] {
         check_external_timeout(timeout).unwrap();
     }
+}
+
+/// A command that cannot be launched is diagnosed at once, with its launch
+/// error, instead of after the wait for its record.
+#[test]
+fn a_launch_failure_is_diagnosed_at_once_with_its_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-runner");
+    let not_executable = dir.path().join("not-executable.sh");
+    std::fs::write(&not_executable, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&not_executable, std::fs::Permissions::from_mode(0o644)).unwrap();
+    for (cmd, kind) in [
+        (missing, std::io::ErrorKind::NotFound),
+        (not_executable, std::io::ErrorKind::PermissionDenied),
+    ] {
+        let res = runner(cmd.clone(), Some(LAUNCH_TOLERANT)).run(&manifest(dir.path()), b"input");
+        let e = match &res {
+            Err(RunnerError::Io(e)) => e,
+            other => panic!("{cmd:?}: expected a launch error, got {other:?}"),
+        };
+        assert_eq!(e.kind(), kind, "{cmd:?}: {e}");
+        let t = Instant::now();
+        let why = recorded(&dir.path().join("pid"), 1, &res, RECORD_WAIT).unwrap_err();
+        assert!(
+            t.elapsed() < Duration::from_secs(2),
+            "{cmd:?}: diagnosed after {:?}",
+            t.elapsed()
+        );
+        assert!(why.contains("spawning the command"), "{cmd:?}: {why}");
+        assert!(why.contains(&e.to_string()), "{cmd:?}: {why}");
+        assert!(why.contains(&format!("{kind:?}")), "{cmd:?}: {why}");
+    }
+}
+
+/// A command that exits before writing its record is diagnosed at once, with
+/// its exit status and stderr.
+#[test]
+fn an_early_exit_is_diagnosed_at_once_with_its_status_and_stderr() {
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = script(dir.path(), "echo 'stopped before its record' >&2\nexit 7");
+    let res = runner(cmd, Some(LAUNCH_TOLERANT)).run(&manifest(dir.path()), b"input");
+    assert!(
+        matches!(
+            &res,
+            Err(RunnerError::ExternalCommandFailure { code: 7, .. })
+        ),
+        "{res:?}"
+    );
+    let t = Instant::now();
+    let why = recorded(&dir.path().join("pid"), 1, &res, RECORD_WAIT).unwrap_err();
+    assert!(
+        t.elapsed() < Duration::from_secs(2),
+        "diagnosed after {:?}",
+        t.elapsed()
+    );
+    assert!(why.contains("exit code 7"), "{why}");
+    assert!(why.contains("stopped before its record"), "{why}");
+}
+
+/// A command that ran until its deadline without writing its record is
+/// diagnosed after the wait, as one that started but never wrote it.
+#[test]
+fn a_command_that_never_writes_its_record_is_diagnosed_after_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = script(dir.path(), "exec sleep 600");
+    let limit = Duration::from_secs(1);
+    let res = runner(cmd, Some(limit)).run(&manifest(dir.path()), b"input");
+    assert!(
+        matches!(&res, Err(RunnerError::ExternalTimeout(d)) if *d == limit),
+        "{res:?}"
+    );
+    let wait = Duration::from_millis(300);
+    let t = Instant::now();
+    let why = recorded(&dir.path().join("pid"), 1, &res, wait).unwrap_err();
+    assert!(t.elapsed() >= wait, "gave up after {:?}", t.elapsed());
+    assert!(why.contains("never wrote its record"), "{why}");
+    assert!(why.contains(&format!("{limit:?} deadline")), "{why}");
 }
