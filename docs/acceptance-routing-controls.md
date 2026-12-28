@@ -123,7 +123,8 @@ Those are the external acceptance #160 left open. It is **NOT yet done**.
 | `mdns-off-flag`, `mdns-off-env`, `dial-peer`, `dial-peer-env`, `inbound`, `kad-identify` | **None.** Loopback only. Every node has mDNS off and `--outbound-allow` fenced to loopback. Nothing leaves the machine. |
 | `mdns-on-instances` (only with `--allow-multicast`) | **The local LAN segment, multicast only.** mDNS sends multicast on this host's LAN interfaces. No peer is dialled, because outbound stays fenced to loopback. The record says so in `MULTICAST-NOTICE.txt`. |
 | The two-host procedure below | **Real network.** An isolated segment with two test hosts: mDNS multicast and discovery between them, plus dials across it. |
-| Relay and DCUtR (not covered) | Would need a real network with a relay host and a host behind NAT. |
+| The same procedure on a netns topology (below) | **Virtual network on one machine.** Two network namespaces on a bridge with no uplink: real multicast and real QUIC between two kernel network stacks, but not two hosts. |
+| Relay and DCUtR | **None.** In-process tests on loopback (below). A network test would need a relay host and a host behind NAT. |
 
 No production host is used or needed: every host is a test host.
 
@@ -158,6 +159,73 @@ on that segment only.
 Record the segment, both hosts and the commands with the logs. The operator states
 the evidence class; the runner cannot tell whether hosts are separate.
 
-**Relay and DCUtR.** Nothing here covers them. `omni-node` has no command-line
-option to run a relay server (`NetConfig::relay_server` is not exposed). These paths
-need a lab with a relay host and a host behind NAT.
+### The procedure on a netns topology
+
+`scripts/acceptance/hosted-netns.sh routing` runs steps 1–4 on one Linux machine,
+each node in its own network namespace (`scripts/acceptance/netns-lab.sh`):
+
+- namespaces `c` (10.158.0.1) and `d` (10.158.0.2), each joined by a veth pair to
+  a Linux bridge in a third namespace;
+- the bridge has no uplink and multicast snooping off, so the segment carries
+  only the two nodes' traffic and nothing else answers mDNS;
+- every node is this runner's `node` command, run as the invoking user, and each
+  step is judged with `scan`;
+- steps 2 and 3 are **INCONCLUSIVE** unless step 1, the positive control, passed
+  in the same run.
+
+The workflow `.github/workflows/hosted-netns-routing.yml` (job `routing`) runs
+it on a GitHub-hosted ubuntu runner and keeps the records as an artifact.
+
+**What it shows:** mDNS multicast and discovery between two separate kernel
+network stacks, with the controls on and off, and dials and inbound connections
+judged across them, all on the real binary.
+
+**What it does not show:**
+- two machines: both namespaces share one kernel and one clock;
+- a physical segment: the path is veth pairs and a software bridge, with no NIC,
+  switch, IGMP-snooping switch or Wi-Fi;
+- another operating system's mDNS stack (the namespaces are Linux).
+
+Record it as a **hosted netns topology**, not as two hosts. Whether that meets
+the two-host acceptance is for the maintainers to decide.
+
+**Relay and DCUtR.** The runner does not cover them. `omni-node` has no
+command-line option to run a relay server (`NetConfig::relay_server` is not
+exposed).
+
+The in-process tests in `crates/omni-net/src/swarm/relay_dcutr.rs` run the controls
+on relay and DCUtR paths on loopback QUIC. Three nodes: a relay server (test code
+sets `relay_server`), a target with a reservation at it, and a dialer. Every
+refusal has a positive control.
+
+- **Relayed dials** are judged by the relay part:
+  - a dial through a relay outside the list is refused at the transport, and
+    neither the relay nor the target hears from the dialer;
+  - a dial through a listed relay connects although the target's own address is
+    not listed.
+- **Reservations:** a reservation at a relay outside the list is refused at the
+  transport.
+- **Inbound relayed connections** are judged by their route:
+  - kept through an allowed relay, while a direct connection from the same peer
+    is refused;
+  - refused when the route does not match the list.
+- **Identify:** a relayed address is kept out of Kademlia unless its relay is
+  allowed.
+- **DCUtR:**
+  - the tests give each side its observed address as its upgrade candidate;
+  - with both lists allowing loopback, DCUtR upgrades the connection
+    (positive control);
+  - each upgrade attempt has two halves: each side dials the other from its
+    listen port;
+  - with the dialer's list refusing the target's address, the dialer refuses
+    both halves: its own upgrade dials at its transport, and the target's
+    dials as inbound;
+  - with the target's list refusing the dialer's address, the target refuses
+    both halves the same way;
+  - in both cases libp2p gives the upgrade up after three attempts, and the
+    connection stays relayed.
+- **Defaults:** a default node (`relay_server` off) denies reservations.
+
+These tests show what the code does; they are not a network test. Nothing goes
+through a NAT, and the hole punch crosses loopback. A network test would need a
+relay host and a host behind NAT, and an `omni-node` that can run a relay.
